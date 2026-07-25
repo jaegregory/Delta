@@ -19,10 +19,12 @@
 
 **全局角色（现有认证体系，不可变）：**
 
-| 全局角色 | 含义 |
-| --- | --- |
-| `admin` | 平台管理员，可创建机构、管理全局配置 |
-| `user` | 普通用户，具体权限由机构成员关系决定 |
+本契约不新增全局角色、不修改 auth 的 `admin` / `user` 枚举。下表中的 `platform_admin` 是产品术语，实际对应现有认证角色 `role == "admin"`。
+
+| 全局角色（auth 枚举） | 产品术语 | 含义 |
+| --- | --- | --- |
+| `admin` | platform_admin | 平台管理员，可创建机构、管理全局配置 |
+| `user` | — | 普通用户，具体权限由机构成员关系决定 |
 
 **机构角色（本契约新增，由 InstitutionMembership 定义）：**
 
@@ -343,7 +345,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 #### POST `/api/v1/teaching/institutions`
 
-**角色**：`platform_admin`（全局 `admin`，非机构角色）
+**角色**：`platform_admin`（即现有 auth 的 `role == "admin"`；非机构角色，不新增全局枚举值）
 
 创建第一家机构并自动将创建者设为该机构的 `institution_admin`。这是 MVP 中创建机构的唯一入口。
 
@@ -1198,7 +1200,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 | 本文角色名 | 来源 | 说明 |
 | --- | --- | --- |
-| `platform_admin` | 全局 `admin` | 平台管理员，可创建机构 |
+| `platform_admin` | 全局 `role == "admin"`（产品术语，不新增枚举值） | 平台管理员，可创建机构 |
 | `institution_admin` | InstitutionMembership | 机构管理员 |
 | `teacher` | InstitutionMembership | 教师 |
 | `student` | InstitutionMembership | 学生 |
