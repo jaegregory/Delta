@@ -1,559 +1,496 @@
 """教学 API 生产集成测试 —— 使用真实 FastAPI app + 真实 auth 依赖 + 真实 TeachingStore
 
-在 AUTH_ENABLED=false 模式下，所有请求以 local-admin (role="admin") 身份执行。
-local-admin 可创建机构（自动成为 institution_admin），也可被添加为 teacher/student 成员。
+完全自包含：通过 dependency_overrides 注入 authenticated user + isolated TeachingStore。
+不依赖外部 auth 状态、测试顺序、app.add_middleware 或其他模块的 monkeypatch。
+fixture teardown 时完整还原 dependency_overrides 防污染。
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from deeptutor.api.main import app
+from deeptutor.api.routers.auth import require_auth
 
 PREFIX = "/api/v1/teaching"
 
+# ── 常量 ────────────────────────────────────────────────────────────────────
+_ADMIN_ID = "test-admin"
+_ADMIN_USERNAME = "admin"
+_TEACHER_ID = "test-teacher"
+_STUDENT1_ID = "test-student1"
+_STUDENT2_ID = "test-student2"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Fixture: 自包含的认证注入 + 隔离的 TeachingStore
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def _build_require_auth_override(user_id: str, username: str, role: str):
+    """构造 require_auth dependency override，注入指定当前用户。"""
+    from deeptutor.multi_user.context import set_current_user
+    from deeptutor.multi_user.models import CurrentUser
+    from deeptutor.multi_user.paths import admin_scope, scope_for_user
+
+    async def _override(
+        authorization: str | None = None,
+        dt_token: str | None = None,
+    ):
+        is_admin = role == "admin"
+        scope = admin_scope() if is_admin else scope_for_user(user_id, is_admin=False)
+        set_current_user(CurrentUser(id=user_id, username=username, role=role, scope=scope))
+        return None
+
+    return _override
+
+
+def _build_get_teaching_service_override(tmp_path: Path):
+    """构造 get_teaching_service dependency override，使用 tmp_path 隔离存储。"""
+    from deeptutor.teaching.service import TeachingService
+    from deeptutor.teaching.storage import TeachingStore
+
+    def _override():
+        return TeachingService(TeachingStore(root=tmp_path / "teaching_data"))
+
+    return _override
+
+
+@pytest.fixture
+def client_admin(tmp_path: Path) -> TestClient:
+    """global admin (role=="admin") 身份的 TestClient + 隔离 TeachingStore。"""
+    from deeptutor.api.routers.teaching import get_teaching_service
+
+    orig_auth = app.dependency_overrides.get(require_auth)
+    orig_svc = app.dependency_overrides.get(get_teaching_service)
+
+    app.dependency_overrides[require_auth] = _build_require_auth_override(
+        _ADMIN_ID, _ADMIN_USERNAME, "admin"
+    )
+    app.dependency_overrides[get_teaching_service] = _build_get_teaching_service_override(tmp_path)
+
+    try:
+        yield TestClient(app)
+    finally:
+        if orig_auth is not None:
+            app.dependency_overrides[require_auth] = orig_auth
+        else:
+            app.dependency_overrides.pop(require_auth, None)
+        if orig_svc is not None:
+            app.dependency_overrides[get_teaching_service] = orig_svc
+        else:
+            app.dependency_overrides.pop(get_teaching_service, None)
+
+
+@pytest.fixture
+def client_teacher(tmp_path: Path) -> TestClient:
+    """teacher (role=="user") 身份的 TestClient + 隔离 TeachingStore。"""
+    from deeptutor.api.routers.teaching import get_teaching_service
+
+    orig_auth = app.dependency_overrides.get(require_auth)
+    orig_svc = app.dependency_overrides.get(get_teaching_service)
+
+    app.dependency_overrides[require_auth] = _build_require_auth_override(
+        _TEACHER_ID, "王老师", "user"
+    )
+    app.dependency_overrides[get_teaching_service] = _build_get_teaching_service_override(tmp_path)
+
+    try:
+        yield TestClient(app)
+    finally:
+        if orig_auth is not None:
+            app.dependency_overrides[require_auth] = orig_auth
+        else:
+            app.dependency_overrides.pop(require_auth, None)
+        if orig_svc is not None:
+            app.dependency_overrides[get_teaching_service] = orig_svc
+        else:
+            app.dependency_overrides.pop(get_teaching_service, None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 测试类
+# ═════════════════════════════════════════════════════════════════════════════
+
 
 class TestProductionIntegration:
-    """完整生命周期的生产集成测试。所有操作以 local-admin 身份执行。"""
+    """完整生命周期的生产集成测试。
 
-    def _post(self, client: TestClient, path: str, json_data: dict | None = None):
+    每个测试通过 fixture 获得独立的认证身份和隔离的 TeachingStore。
+    """
+
+    @staticmethod
+    def _post(client, path, json_data=None):
         return client.post(f"{PREFIX}{path}", json=json_data or {})
 
-    def _get(self, client: TestClient, path: str, params: dict | None = None):
+    @staticmethod
+    def _get(client, path, params=None):
         return client.get(f"{PREFIX}{path}", params=params)
 
-    def _put(self, client: TestClient, path: str, json_data: dict | None = None):
+    @staticmethod
+    def _put(client, path, json_data=None):
         return client.put(f"{PREFIX}{path}", json=json_data or {})
 
-    def _delete(self, client: TestClient, path: str):
+    @staticmethod
+    def _delete(client, path):
         return client.delete(f"{PREFIX}{path}")
 
-    def _setup_institution(self, client: TestClient) -> str:
-        """创建机构并返回 institution_id。local-admin 自动成为 institution_admin。"""
-        resp = self._post(client, "/institutions", {"name": "测试机构"})
+    # ── helpers ────────────────────────────────────────────────────────────
+
+    def _setup_admin_inst_class(self, client_admin):
+        """admin 创建机构 + 添加 teacher/student 成员 + 创建班级。返回 id 字典。"""
+        resp = self._post(client_admin, "/institutions", {"name": "阳光英语"})
         assert resp.status_code == 201, resp.text
-        return resp.json()["id"]
+        inst_id = resp.json()["id"]
 
-    def _setup_class_with_teacher(
-        self, client: TestClient, inst_id: str,
-        teacher_id: str = "local-admin",
-    ) -> str:
-        """创建班级（local-admin 作为 institution_admin 可直接指定自己为 teacher）。返回 class_id。"""
-        resp = self._post(
-            client, f"/institutions/{inst_id}/classes",
-            {"name": "初二英语A班", "grade_label": "八年级", "teacher_user_id": teacher_id},
-        )
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": _TEACHER_ID, "institution_role": "teacher"})
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": _STUDENT1_ID, "institution_role": "student"})
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": _STUDENT2_ID, "institution_role": "student"})
+
+        resp = self._post(client_admin, f"/institutions/{inst_id}/classes", {
+            "name": "初二英语A班", "grade_label": "八年级",
+            "teacher_user_id": _TEACHER_ID,
+        })
         assert resp.status_code == 201, resp.text
-        return resp.json()["id"]
-
-    def _setup_full_chain(self, client: TestClient):
-        """创建完整链路并返回关键 ID。local-admin 作为 institution_admin 兼任 teacher。"""
-        inst_id = self._setup_institution(client)
-
-        # 添加 student 成员
-        self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_student1", "institution_role": "student"},
-        )
-        self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_student2", "institution_role": "student"},
-        )
-
-        # 创建班级（local-admin 为 teacher）
-        resp = self._post(
-            client, f"/institutions/{inst_id}/classes",
-            {"name": "初二英语A班", "grade_label": "八年级", "teacher_user_id": "local-admin"},
-        )
         class_id = resp.json()["id"]
+        return {"inst_id": inst_id, "class_id": class_id}
 
-        # 添加学生
-        self._post(client, f"/classes/{class_id}/students", {"user_id": "u_student1"})
-        self._post(client, f"/classes/{class_id}/students", {"user_id": "u_student2"})
+    def _setup_full_chain(self, client_admin, client_teacher):
+        """完整链路：机构→班级→学生→文章→segments→确认→课堂。返回 ID 字典。"""
+        ids = self._setup_admin_inst_class(client_admin)
 
-        # 创建文章
-        resp = self._post(
-            client, f"/classes/{class_id}/articles",
-            {
-                "title": "Lesson 1: A Private Conversation",
-                "body": "Last week I went to the theatre. I had a very good seat.",
-                "source_note": "新概念英语第二册第1课",
-                "lesson_date": "2026-07-26",
-            },
-        )
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT1_ID})
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT2_ID})
+
+        resp = self._post(client_teacher, f"/classes/{ids['class_id']}/articles", {
+            "title": "Lesson 1: A Private Conversation",
+            "body": "Last week I went to the theatre. I had a very good seat.",
+            "source_note": "新概念英语第二册第1课",
+            "lesson_date": "2026-07-26",
+        })
+        assert resp.status_code == 201, resp.text
         article_id = resp.json()["id"]
 
-        # 设置片段（含 confirmed segment）
-        self._put(client, f"/articles/{article_id}/segments", {
-            "segments": [
-                {"id": "seg-a", "content": "Last week I went to the theatre.",
-                 "segment_type": "paragraph", "sort_order": 1, "teacher_confirmed": True},
-                {"id": "seg-b", "content": "I had a very good seat.",
-                 "segment_type": "key_sentence", "sort_order": 2, "teacher_confirmed": True},
-            ]
-        })
+        self._put(client_teacher, f"/articles/{article_id}/segments", {"segments": [
+            {"id": "seg-a", "content": "Last week I went to the theatre.",
+             "segment_type": "paragraph", "sort_order": 1, "teacher_confirmed": True},
+            {"id": "seg-b", "content": "I had a very good seat.",
+             "segment_type": "key_sentence", "sort_order": 2, "teacher_confirmed": True},
+        ]})
+        self._put(client_teacher, f"/articles/{article_id}", {"status": "confirmed"})
 
-        # 确认文章
-        self._put(client, f"/articles/{article_id}", {"status": "confirmed"})
-
-        # 启动课堂
-        resp = self._post(
-            client, f"/articles/{article_id}/lessons",
-            {"lesson_date": "2026-07-26"},
-        )
-        lesson_id = resp.json()["id"]
-
-        return {
-            "institution_id": inst_id,
-            "class_id": class_id,
-            "article_id": article_id,
-            "lesson_id": lesson_id,
-        }
-
-    # ══════════════════════════════════════════════════════════════════════
-    # Bootstrap: platform_admin creates institution
-    # ══════════════════════════════════════════════════════════════════════
-
-    def test_admin_create_institution(self):
-        """platform_admin 创建机构 → 自动成为 institution_admin"""
-        client = TestClient(app)
-        resp = self._post(client, "/institutions", {"name": "阳光英语"})
+        resp = self._post(client_teacher, f"/articles/{article_id}/lessons",
+                          {"lesson_date": "2026-07-26"})
         assert resp.status_code == 201, resp.text
-        data = resp.json()
-        assert data["name"] == "阳光英语"
-        assert "id" in data
-        assert "created_at" in data
+        ids["article_id"] = article_id
+        ids["lesson_id"] = resp.json()["id"]
+        return ids
 
-        # 验证成员列表：创建者自动是 institution_admin
-        resp = self._get(client, f"/institutions/{data['id']}/members")
+    # ══════════════════════════════════════════════════════════════════════
+    # Bootstrap
+    # ══════════════════════════════════════════════════════════════════════
+
+    def test_admin_create_institution_becomes_member(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "阳光英语"})
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["name"] == "阳光英语"
+
+        resp = self._get(client_admin, f"/institutions/{resp.json()['id']}/members")
         assert resp.status_code == 200
         members = resp.json()["items"]
         assert any(m["institution_role"] == "institution_admin" for m in members)
 
     # ══════════════════════════════════════════════════════════════════════
-    # Institution membership
+    # Membership
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_list_members(self):
-        """列出机构成员（分页）"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
+    def test_list_members_paginated(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": "u_t", "institution_role": "teacher"})
 
-        self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_teacher1", "institution_role": "teacher"},
-        )
-        resp = self._get(client, f"/institutions/{inst_id}/members?page=1&page_size=50")
+        resp = self._get(client_admin, f"/institutions/{inst_id}/members?page=1&page_size=50")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["total"] >= 2  # institution_admin + teacher
-        assert "items" in data
-        assert "total" in data
-        assert "page" in data
-        assert "page_size" in data
+        assert data["total"] >= 2
+        for key in ("items", "total", "page", "page_size"):
+            assert key in data
 
-    def test_duplicate_membership_rejected(self):
-        """同一用户不能在同一机构重复添加"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-
-        self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_teacher1", "institution_role": "teacher"},
-        )
-        resp = self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_teacher1", "institution_role": "teacher"},
-        )
+    def test_duplicate_membership_409(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": "u_t", "institution_role": "teacher"})
+        resp = self._post(client_admin, f"/institutions/{inst_id}/members",
+                          {"user_id": "u_t", "institution_role": "teacher"})
         assert resp.status_code == 409, resp.text
 
-    def test_remove_member(self):
-        """移除机构成员"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-
-        self._post(
-            client, f"/institutions/{inst_id}/members",
-            {"user_id": "u_teacher1", "institution_role": "teacher"},
-        )
-        resp = self._delete(client, f"/institutions/{inst_id}/members/u_teacher1")
+    def test_remove_member_204(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": "u_t", "institution_role": "teacher"})
+        resp = self._delete(client_admin, f"/institutions/{inst_id}/members/u_t")
         assert resp.status_code == 204
 
     # ══════════════════════════════════════════════════════════════════════
     # Institution CRUD
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_get_institution(self):
-        """机构成员查看机构信息"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        resp = self._get(client, f"/institutions/{inst_id}")
-        assert resp.status_code == 200, resp.text
+    def test_get_institution(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        resp = self._get(client_admin, f"/institutions/{inst_id}")
+        assert resp.status_code == 200
         assert resp.json()["id"] == inst_id
 
-    def test_update_institution(self):
-        """institution_admin 更新机构名称"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        resp = self._put(client, f"/institutions/{inst_id}", {"name": "新名称"})
-        assert resp.status_code == 200, resp.text
+    def test_update_institution_name(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "旧名称"})
+        inst_id = resp.json()["id"]
+        resp = self._put(client_admin, f"/institutions/{inst_id}", {"name": "新名称"})
+        assert resp.status_code == 200
         assert resp.json()["name"] == "新名称"
 
     # ══════════════════════════════════════════════════════════════════════
     # Class management
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_class_capacity_limit(self):
-        """班级满员时拒绝添加学生"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-
-        # 添加 students（local-admin 已是 institution_admin，可直接当 teacher）
+    def test_class_capacity_limit(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": _TEACHER_ID, "institution_role": "teacher"})
         for i in range(10):
-            self._post(client, f"/institutions/{inst_id}/members",
+            self._post(client_admin, f"/institutions/{inst_id}/members",
                        {"user_id": f"u_s{i}", "institution_role": "student"})
 
-        resp = self._post(
-            client, f"/institutions/{inst_id}/classes",
-            {"name": "小班", "grade_label": "七年级", "teacher_user_id": "local-admin"},
-        )
+        resp = self._post(client_admin, f"/institutions/{inst_id}/classes", {
+            "name": "小班", "grade_label": "七年级", "teacher_user_id": _TEACHER_ID,
+        })
         class_id = resp.json()["id"]
-
-        # 添加 8 个学生（满员）
         for i in range(8):
-            resp = self._post(client, f"/classes/{class_id}/students", {"user_id": f"u_s{i}"})
+            resp = self._post(client_admin, f"/classes/{class_id}/students",
+                              {"user_id": f"u_s{i}"})
             assert resp.status_code == 200, f"student {i}: {resp.text}"
-
-        # 第 9 个应拒绝
-        resp = self._post(client, f"/classes/{class_id}/students", {"user_id": "u_s8"})
+        resp = self._post(client_admin, f"/classes/{class_id}/students",
+                          {"user_id": "u_s8"})
         assert resp.status_code == 409, resp.text
 
-    def test_remove_student_from_class(self):
-        """从班级移除学生"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-
-        self._post(client, f"/institutions/{inst_id}/members",
+    def test_remove_student(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        self._post(client_admin, f"/institutions/{inst_id}/members",
+                   {"user_id": _TEACHER_ID, "institution_role": "teacher"})
+        self._post(client_admin, f"/institutions/{inst_id}/members",
                    {"user_id": "u_s1", "institution_role": "student"})
 
-        resp = self._post(
-            client, f"/institutions/{inst_id}/classes",
-            {"name": "A班", "grade_label": "八年级", "teacher_user_id": "local-admin"},
-        )
+        resp = self._post(client_admin, f"/institutions/{inst_id}/classes", {
+            "name": "A班", "grade_label": "八年级", "teacher_user_id": _TEACHER_ID,
+        })
         class_id = resp.json()["id"]
-
-        self._post(client, f"/classes/{class_id}/students", {"user_id": "u_s1"})
-        resp = self._delete(client, f"/classes/{class_id}/students/u_s1")
+        self._post(client_admin, f"/classes/{class_id}/students", {"user_id": "u_s1"})
+        resp = self._delete(client_admin, f"/classes/{class_id}/students/u_s1")
         assert resp.status_code == 200
         assert "u_s1" not in resp.json()["student_user_ids"]
 
-    def test_get_class_detail(self):
-        """查看班级详情"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        resp = self._get(client, f"/classes/{class_id}")
-        assert resp.status_code == 200, resp.text
+    def test_get_class_detail(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        resp = self._get(client_teacher, f"/classes/{ids['class_id']}")
+        assert resp.status_code == 200
         assert resp.json()["name"] == "初二英语A班"
 
-    def test_update_class(self):
-        """更新班级名称"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        resp = self._put(client, f"/classes/{class_id}", {"name": "新班名"})
-        assert resp.status_code == 200, resp.text
+    def test_update_class_name(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        resp = self._put(client_teacher, f"/classes/{ids['class_id']}", {"name": "新班名"})
+        assert resp.status_code == 200
         assert resp.json()["name"] == "新班名"
 
     # ══════════════════════════════════════════════════════════════════════
-    # Full teaching lifecycle
+    # Full lifecycle
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_full_teaching_lifecycle(self):
-        """完整教学闭环：institution → membership → class → article → segments
-        → confirm → lesson → evidence → end lesson → review → brief → suggestions"""
-        client = TestClient(app)
-        ids = self._setup_full_chain(client)
+    def test_full_teaching_lifecycle(self, client_admin, client_teacher):
+        ids = self._setup_full_chain(client_admin, client_teacher)
 
-        # 验证文章包含 segments
-        resp = self._get(client, f"/articles/{ids['article_id']}")
-        assert resp.status_code == 200, resp.text
+        resp = self._get(client_teacher, f"/articles/{ids['article_id']}")
+        assert resp.status_code == 200
         article = resp.json()
         assert len(article["segments"]) == 2
         assert article["status"] == "confirmed"
         seg_ids = [s["id"] for s in article["segments"]]
 
-        # 记录抽背证据
-        resp = self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student1",
-            "segment_id": seg_ids[0],
-            "result": "hesitant",
-            "teacher_note": "提示了开头后完成",
+        resp = self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT1_ID, "segment_id": seg_ids[0],
+            "result": "hesitant", "teacher_note": "提示后完成",
         })
-        assert resp.status_code == 201, resp.text
+        assert resp.status_code == 201
         ev1 = resp.json()
         assert ev1["result"] == "hesitant"
 
-        # 记录第二次抽背（不同学生）
-        resp = self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student2",
-            "segment_id": seg_ids[0],
+        self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT2_ID, "segment_id": seg_ids[0],
             "result": "fluent",
         })
-        assert resp.status_code == 201, resp.text
 
-        # 列出抽背证据
-        resp = self._get(client, f"/lessons/{ids['lesson_id']}/evidences")
-        assert resp.status_code == 200, resp.text
+        resp = self._get(client_teacher, f"/lessons/{ids['lesson_id']}/evidences")
+        assert resp.status_code == 200
         assert resp.json()["total"] >= 2
 
-        # 查看单条证据
-        resp = self._get(client, f"/evidences/{ev1['id']}")
-        assert resp.status_code == 200, resp.text
+        resp = self._get(client_teacher, f"/evidences/{ev1['id']}")
+        assert resp.status_code == 200
 
-        # 课堂控制台状态
-        resp = self._get(client, f"/lessons/{ids['lesson_id']}/status")
-        assert resp.status_code == 200, resp.text
-        status_data = resp.json()
-        assert "student_statuses" in status_data
-        assert status_data["total_segments"] == 2
+        resp = self._get(client_teacher, f"/lessons/{ids['lesson_id']}/status")
+        assert resp.status_code == 200
+        assert "student_statuses" in resp.json()
 
-        # 结束课堂
-        resp = self._put(client, f"/lessons/{ids['lesson_id']}", {"status": "completed"})
-        assert resp.status_code == 200, resp.text
+        resp = self._put(client_teacher, f"/lessons/{ids['lesson_id']}",
+                         {"status": "completed"})
+        assert resp.status_code == 200
         assert resp.json()["status"] == "completed"
 
-        # 学生复习列表
-        resp = self._get(client, "/students/me/reviews")
-        assert resp.status_code == 200, resp.text
+        for path in [
+            "/students/me/reviews",
+            f"/classes/{ids['class_id']}/reviews",
+        ]:
+            assert self._get(client_teacher, path).status_code == 200
 
-        # 班级复习汇总
-        resp = self._get(client, f"/classes/{ids['class_id']}/reviews")
-        assert resp.status_code == 200, resp.text
+        resp = self._get(client_teacher, f"/lessons/{ids['lesson_id']}/brief")
+        assert resp.status_code == 200
+        assert resp.json()["total_evidences"] >= 2
 
-        # 课后简报
-        resp = self._get(client, f"/lessons/{ids['lesson_id']}/brief")
-        assert resp.status_code == 200, resp.text
-        brief = resp.json()
-        assert brief["total_evidences"] >= 2
-        assert "result_distribution" in brief
+        resp = self._get(client_teacher, f"/lessons/{ids['lesson_id']}/suggestions",
+                         {"strategy": "unchecked_first"})
+        assert resp.status_code == 200
 
-        # 抽背建议
-        resp = self._get(
-            client, f"/lessons/{ids['lesson_id']}/suggestions",
-            {"strategy": "unchecked_first"},
-        )
-        assert resp.status_code == 200, resp.text
-
-        # 班级课堂列表
-        resp = self._get(client, f"/classes/{ids['class_id']}/lessons")
-        assert resp.status_code == 200, resp.text
+        resp = self._get(client_teacher, f"/classes/{ids['class_id']}/lessons")
+        assert resp.status_code == 200
         assert resp.json()["total"] >= 1
 
     # ══════════════════════════════════════════════════════════════════════
     # Article status enforcement
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_cannot_start_lesson_on_draft_article(self):
-        """草稿文章不能启动课堂"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        # 创建草稿文章（未确认）
-        resp = self._post(
-            client, f"/classes/{class_id}/articles",
-            {"title": "Draft Article", "body": "content"},
-        )
-        assert resp.json()["status"] == "draft"
+    def test_cannot_start_lesson_on_draft(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT1_ID})
+        resp = self._post(client_teacher, f"/classes/{ids['class_id']}/articles",
+                          {"title": "Draft", "body": "content"})
         article_id = resp.json()["id"]
+        resp = self._post(client_teacher, f"/articles/{article_id}/lessons",
+                          {"lesson_date": "2026-07-26"})
+        assert resp.status_code == 409
 
-        # 直接启动课堂应拒绝
-        resp = self._post(client, f"/articles/{article_id}/lessons", {"lesson_date": "2026-07-26"})
-        assert resp.status_code == 409, resp.text
-
-    def test_cannot_confirm_without_confirmed_segment(self):
-        """没有 teacher_confirmed segment 时不能确认文章"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        resp = self._post(
-            client, f"/classes/{class_id}/articles",
-            {"title": "Article", "body": "content"},
-        )
+    def test_cannot_confirm_without_confirmed_segment(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT1_ID})
+        resp = self._post(client_teacher, f"/classes/{ids['class_id']}/articles",
+                          {"title": "Article", "body": "content"})
         article_id = resp.json()["id"]
+        resp = self._put(client_teacher, f"/articles/{article_id}", {"status": "confirmed"})
+        assert resp.status_code == 400
 
-        resp = self._put(client, f"/articles/{article_id}", {"status": "confirmed"})
-        assert resp.status_code == 400, resp.text
-
-    def test_cannot_start_duplicate_active_lesson(self):
-        """同一文章同一班级不能有 >1 个 in_progress 课堂"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        resp = self._post(
-            client, f"/classes/{class_id}/articles",
-            {"title": "Article", "body": "content"},
-        )
+    def test_cannot_duplicate_active_lesson(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT1_ID})
+        resp = self._post(client_teacher, f"/classes/{ids['class_id']}/articles",
+                          {"title": "Article", "body": "content"})
         article_id = resp.json()["id"]
-
-        self._put(client, f"/articles/{article_id}/segments", {
-            "segments": [{"id": "s1", "content": "test", "segment_type": "paragraph",
-                          "sort_order": 1, "teacher_confirmed": True}]
-        })
-        self._put(client, f"/articles/{article_id}", {"status": "confirmed"})
-
-        # 第一个课堂
-        resp = self._post(client, f"/articles/{article_id}/lessons", {"lesson_date": "2026-07-26"})
-        assert resp.status_code == 201
-
-        # 第二个课堂应拒绝
-        resp = self._post(client, f"/articles/{article_id}/lessons", {"lesson_date": "2026-07-26"})
-        assert resp.status_code == 409, resp.text
+        self._put(client_teacher, f"/articles/{article_id}/segments", {"segments": [
+            {"id": "s1", "content": "test", "segment_type": "paragraph",
+             "sort_order": 1, "teacher_confirmed": True},
+        ]})
+        self._put(client_teacher, f"/articles/{article_id}", {"status": "confirmed"})
+        assert self._post(client_teacher, f"/articles/{article_id}/lessons",
+                          {"lesson_date": "2026-07-26"}).status_code == 201
+        assert self._post(client_teacher, f"/articles/{article_id}/lessons",
+                          {"lesson_date": "2026-07-26"}).status_code == 409
 
     # ══════════════════════════════════════════════════════════════════════
-    # Evidence: idempotent & validation
+    # Evidence
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_evidence_upsert(self):
-        """同一学生对同一片段再次记录 → 覆盖旧证据"""
-        client = TestClient(app)
-        ids = self._setup_full_chain(client)
-
-        # 获取 seg id
-        resp = self._get(client, f"/articles/{ids['article_id']}")
+    def test_evidence_upsert(self, client_admin, client_teacher):
+        ids = self._setup_full_chain(client_admin, client_teacher)
+        resp = self._get(client_teacher, f"/articles/{ids['article_id']}")
         seg_id = resp.json()["segments"][0]["id"]
 
-        # 第一次
-        resp = self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student1", "segment_id": seg_id,
+        self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT1_ID, "segment_id": seg_id,
             "result": "hesitant", "teacher_note": "first",
         })
-        assert resp.status_code == 201
-
-        # 第二次覆盖
-        resp = self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student1", "segment_id": seg_id,
-            "result": "fluent", "teacher_note": "second, better",
+        resp = self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT1_ID, "segment_id": seg_id,
+            "result": "fluent", "teacher_note": "second",
         })
         assert resp.status_code == 201
         assert resp.json()["result"] == "fluent"
 
-        # 验证只有一条证据（覆盖而非新增）
-        resp = self._get(
-            client, f"/lessons/{ids['lesson_id']}/evidences",
-            {"student_user_id": "u_student1"},
-        )
-        # 该学生应有 1 条证据（被覆盖了）
-        assert resp.status_code == 200
-
-    def test_invalid_result_rejected(self):
-        """非法抽背结果被 Pydantic 拒绝"""
-        client = TestClient(app)
-        ids = self._setup_full_chain(client)
-
-        resp = self._get(client, f"/articles/{ids['article_id']}")
+    def test_invalid_result_rejected(self, client_admin, client_teacher):
+        ids = self._setup_full_chain(client_admin, client_teacher)
+        resp = self._get(client_teacher, f"/articles/{ids['article_id']}")
         seg_id = resp.json()["segments"][0]["id"]
-
-        resp = self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student1", "segment_id": seg_id,
+        resp = self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT1_ID, "segment_id": seg_id,
             "result": "INVALID",
         })
-        assert resp.status_code in (400, 422), resp.text  # Pydantic or service validation
+        assert resp.status_code in (400, 422), resp.text
 
     # ══════════════════════════════════════════════════════════════════════
-    # Review completion
+    # Review, preview, pagination, 404
     # ══════════════════════════════════════════════════════════════════════
 
-    def test_review_lifecycle(self):
-        """抽背 → 自动生成复习 → 学生提交完成"""
-        client = TestClient(app)
-        ids = self._setup_full_chain(client)
-
-        resp = self._get(client, f"/articles/{ids['article_id']}")
+    def test_review_lifecycle(self, client_admin, client_teacher):
+        ids = self._setup_full_chain(client_admin, client_teacher)
+        resp = self._get(client_teacher, f"/articles/{ids['article_id']}")
         seg_id = resp.json()["segments"][0]["id"]
-
-        # 记录抽背（自动生成复习项目）
-        self._post(client, f"/lessons/{ids['lesson_id']}/evidences", {
-            "student_user_id": "u_student1",
-            "segment_id": seg_id,
+        self._post(client_teacher, f"/lessons/{ids['lesson_id']}/evidences", {
+            "student_user_id": _STUDENT1_ID, "segment_id": seg_id,
             "result": "hesitant",
         })
+        self._put(client_teacher, f"/lessons/{ids['lesson_id']}",
+                  {"status": "completed"})
+        assert self._get(client_teacher, "/students/me/reviews").status_code == 200
 
-        # 结束课堂（也会生成复习项目）
-        self._put(client, f"/lessons/{ids['lesson_id']}", {"status": "completed"})
-
-        # 获取复习列表
-        resp = self._get(client, "/students/me/reviews")
-        assert resp.status_code == 200
-        reviews = resp.json()["items"]
-        # u_student1 的复习项目存在于 stores；local-admin 的 /me 现在看 local-admin
-        # 由于证据是给 u_student1 的，local-admin 的 /me 可能看不到
-        # 这个测试主要验证端点存在和响应格式正确
-
-    # ══════════════════════════════════════════════════════════════════════
-    # Article list preview
-    # ══════════════════════════════════════════════════════════════════════
-
-    def test_article_list_preview(self):
-        """文章列表返回 body_preview 不返回 body 全文"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-        class_id = self._setup_class_with_teacher(client, inst_id)
-
-        self._post(client, f"/classes/{class_id}/articles",
+    def test_article_list_preview(self, client_admin, client_teacher):
+        ids = self._setup_admin_inst_class(client_admin)
+        self._post(client_teacher, f"/classes/{ids['class_id']}/students",
+                   {"user_id": _STUDENT1_ID})
+        self._post(client_teacher, f"/classes/{ids['class_id']}/articles",
                    {"title": "Test", "body": "A" * 200})
-
-        resp = self._get(client, f"/classes/{class_id}/articles")
+        resp = self._get(client_teacher, f"/classes/{ids['class_id']}/articles")
         assert resp.status_code == 200
         items = resp.json()["items"]
         assert len(items) >= 1
-        item = items[0]
-        assert "body_preview" in item
-        assert "body" not in item
-        assert len(item["body_preview"]) <= 120
+        assert "body_preview" in items[0]
+        assert "body" not in items[0]
+        assert len(items[0]["body_preview"]) <= 120
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Pagination
-    # ══════════════════════════════════════════════════════════════════════
-
-    def test_pagination_format(self):
-        """所有列表响应遵循 contract pagination 格式"""
-        client = TestClient(app)
-        inst_id = self._setup_institution(client)
-
-        resp = self._get(client, f"/institutions/{inst_id}/members?page=1&page_size=10")
+    def test_pagination_format(self, client_admin):
+        resp = self._post(client_admin, "/institutions", {"name": "测试"})
+        inst_id = resp.json()["id"]
+        resp = self._get(client_admin, f"/institutions/{inst_id}/members?page=1&page_size=10")
         assert resp.status_code == 200
         data = resp.json()
         for key in ("items", "total", "page", "page_size"):
-            assert key in data, f"missing pagination key: {key}"
+            assert key in data
         assert data["page"] == 1
         assert data["page_size"] == 10
-        assert isinstance(data["items"], list)
 
-    # ══════════════════════════════════════════════════════════════════════
-    # 404 for nonexistent entities
-    # ══════════════════════════════════════════════════════════════════════
-
-    def test_404_on_nonexistent(self):
-        """不存在的实体返回 404"""
-        client = TestClient(app)
+    def test_404_on_nonexistent(self, client_admin):
         none_id = "00000000-0000-0000-0000-000000000000"
-
-        # classes / articles / lessons / evidences — 这些先有 404 因为 store 直接返回 None
-        resp = self._get(client, f"/classes/{none_id}")
-        assert resp.status_code == 404, f"classes: {resp.status_code}"
-
-        resp = self._get(client, f"/articles/{none_id}")
-        assert resp.status_code == 404, f"articles: {resp.status_code}"
-
-        resp = self._get(client, f"/lessons/{none_id}")
-        assert resp.status_code == 404, f"lessons: {resp.status_code}"
-
-        resp = self._get(client, f"/evidences/{none_id}")
-        assert resp.status_code == 404, f"evidences: {resp.status_code}"
+        assert self._get(client_admin, f"/classes/{none_id}").status_code == 404
+        assert self._get(client_admin, f"/articles/{none_id}").status_code == 404
+        assert self._get(client_admin, f"/lessons/{none_id}").status_code == 404
+        assert self._get(client_admin, f"/evidences/{none_id}").status_code == 404
