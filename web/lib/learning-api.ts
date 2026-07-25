@@ -36,6 +36,50 @@ export interface ProgressDetail {
   diagnostic?: unknown;
 }
 
+/** 一条 K12 学习路径的目标语境；不包含未经授权的教材或课标声明。 */
+export interface LearningContext {
+  education_stage: string;
+  grade: string;
+  subject: string;
+  learning_goal: string;
+  source?: string;
+}
+
+export interface LearningReport {
+  book_id: string;
+  context: LearningContext;
+  summary: {
+    total_objectives: number;
+    mastered_objectives: number;
+    learning_objectives: number;
+    new_objectives: number;
+    due_reviews: number;
+    active_error_records: number;
+    complete: boolean;
+  };
+  next: NextStep;
+  needs_attention: Array<{
+    id: string;
+    name: string;
+    type: string;
+    status: ObjectiveStatus;
+    mastery: number;
+  }>;
+}
+
+/** 管理员端学习监管的最小匿名指标，不含路径详情或学生作答。 */
+export interface AdminLearningOverview {
+  totals: {
+    students: number;
+    active_paths: number;
+    objectives: number;
+    mastered_objectives: number;
+    due_reviews: number;
+    active_error_records: number;
+  };
+  students: [];
+}
+
 export async function fetchProgress(bookId: string): Promise<ProgressDetail> {
   const res = await apiFetch(apiUrl(`/api/v1/learning/progress/${bookId}`));
   if (!res.ok) throw new Error(`Failed to fetch progress: ${res.status}`);
@@ -165,6 +209,112 @@ export async function importFromBook(
   );
   if (!res.ok) throw new Error(`Failed to import from book: ${res.status}`);
   return res.json();
+}
+
+export async function updateLearningContext(
+  bookId: string,
+  context: Omit<LearningContext, "source">,
+): Promise<{ status: string; context: LearningContext }> {
+  const res = await apiFetch(
+    apiUrl(`/api/v1/learning/progress/${encodeURIComponent(bookId)}/context`),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(context),
+    },
+  );
+  if (!res.ok) throw new Error(`Failed to update learning context: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchLearningReport(bookId: string): Promise<LearningReport> {
+  const res = await apiFetch(
+    apiUrl(`/api/v1/learning/progress/${encodeURIComponent(bookId)}/report`),
+  );
+  if (!res.ok) throw new Error(`Failed to fetch learning report: ${res.status}`);
+  return res.json() as Promise<LearningReport>;
+}
+
+/** Marble 国际小学学习图谱中的可选学习主题。 */
+export interface MarbleTopic {
+  id: string;
+  name: string;
+  subject: string;
+  type: string;
+  description?: string;
+}
+
+/** Marble 图谱的学科摘要，用于创建学习路径时筛选主题。 */
+export interface MarbleSubject {
+  subject: string;
+  topic_count: number;
+}
+
+export interface MarbleTopicsResult {
+  topics: MarbleTopic[];
+  catalog_notice: string;
+}
+
+interface MarbleSubjectsResult {
+  subjects: MarbleSubject[];
+}
+
+export async function fetchMarbleSubjects(): Promise<MarbleSubject[]> {
+  const res = await apiFetch(apiUrl("/api/v1/learning/catalogs/marble/subjects"));
+  if (!res.ok) throw new Error(`Failed to fetch Marble subjects: ${res.status}`);
+  const result = (await res.json()) as MarbleSubjectsResult;
+  return result.subjects;
+}
+
+export async function searchMarbleTopics(
+  query = "",
+  subject = "",
+  limit = 30,
+): Promise<MarbleTopicsResult> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (query) params.set("query", query);
+  if (subject) params.set("subject", subject);
+  const res = await apiFetch(
+    apiUrl(`/api/v1/learning/catalogs/marble/topics?${params.toString()}`),
+  );
+  if (!res.ok) throw new Error(`Failed to fetch Marble topics: ${res.status}`);
+  return res.json() as Promise<MarbleTopicsResult>;
+}
+
+export async function importFromMarble(
+  bookId: string,
+  targetTopicIds: string[],
+  includeSoft = false,
+  context?: Pick<LearningContext, "education_stage" | "grade">,
+): Promise<{
+  status: string;
+  catalog: string;
+  catalog_notice: string;
+  module_count: number;
+  knowledge_point_count: number;
+}> {
+  const res = await apiFetch(
+    apiUrl(
+      `/api/v1/learning/progress/${encodeURIComponent(bookId)}/import-from-marble`,
+    ),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target_topic_ids: targetTopicIds,
+        include_soft: includeSoft,
+        ...(context ?? {}),
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`Failed to import from Marble: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchAdminLearningOverview(): Promise<AdminLearningOverview> {
+  const res = await apiFetch(apiUrl("/api/v1/learning/admin/overview"));
+  if (!res.ok) throw new Error(`Failed to fetch learning overview: ${res.status}`);
+  return res.json() as Promise<AdminLearningOverview>;
 }
 
 export async function generateModulesFromNotebook(

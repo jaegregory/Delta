@@ -142,13 +142,13 @@ interface SurfaceMeta {
 }
 
 const SURFACE_META: Record<Surface, SurfaceMeta> = {
-  chat: { icon: MessageSquare, label: "Chat" },
-  notebook: { icon: NotebookPen, label: "Notebook" },
+  chat: { icon: MessageSquare, label: "聊天" },
+  notebook: { icon: NotebookPen, label: "笔记本" },
   quiz: { icon: ClipboardList, label: "题库" },
-  kb: { icon: BookOpen, label: "Knowledge base" },
-  book: { icon: Library, label: "Book" },
-  partner: { icon: Bot, label: "Partner" },
-  cowriter: { icon: PenLine, label: "Co-writer" },
+  kb: { icon: BookOpen, label: "知识库" },
+  book: { icon: Library, label: "书籍" },
+  partner: { icon: Bot, label: "伙伴" },
+  cowriter: { icon: PenLine, label: "智能写作" },
 };
 
 const L3_LABELS: Record<string, string> = {

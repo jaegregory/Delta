@@ -7,8 +7,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.api.routers.auth import require_auth
 from deeptutor.api.routers.mastery_path import router
+from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule, LearningProgress
 from deeptutor.learning.storage import LearningStore
+from deeptutor.services.auth import TokenPayload
 
 
 @pytest.fixture
@@ -22,6 +25,18 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "deeptutor.api.routers.mastery_path.LearningStore",
         _make_store_with_tmp,
+    )
+
+    async def _skip_active_turn_cancel(_book_id: str) -> None:
+        """路由单测不启动真实会话运行时，避免把 LLM 依赖带入数据接口测试。"""
+
+    monkeypatch.setattr(
+        "deeptutor.api.routers.mastery_path._cancel_active_learning_turn",
+        _skip_active_turn_cancel,
+    )
+    monkeypatch.setattr(
+        "deeptutor.api.routers.mastery_path.list_users",
+        lambda: [],
     )
     app = FastAPI()
     app.include_router(router, prefix="/api/v1/learning")
@@ -308,6 +323,222 @@ class TestImportFromBook:
             json={"chapters": [{"title": "Ch1", "knowledge_points": []}]},
         )
         assert resp.status_code == 400
+
+
+# -- POST /progress/{book_id}/import-from-marble --------------------------
+
+
+class TestMarbleCatalogEndpoints:
+    def test_topic_search_returns_frontend_topic_shape(self, client):
+        """目录查询返回前端创建器所需的 type 字段和可追溯目录标记。"""
+        response = client.get(
+            "/api/v1/learning/catalogs/marble/topics",
+            params={"query": "addition", "subject": "Mathematics"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["catalog"] == "marble"
+        assert all("type" in topic for topic in data["topics"])
+
+
+class TestLearningReport:
+    def test_report_keeps_k12_context_and_exposes_parent_readable_summary(self, client):
+        """学习报告应把路径的年级/学科目标与掌握、错题和下一步聚合在一起。"""
+        client.post(
+            "/api/v1/learning/progress/report_demo/init-modules",
+            json={"modules": [_module_payload()]},
+        )
+        context_response = client.put(
+            "/api/v1/learning/progress/report_demo/context",
+            json={
+                "education_stage": "junior",
+                "grade": "grade_8",
+                "subject": "Physics",
+                "learning_goal": "掌握力学基础",
+            },
+        )
+
+        assert context_response.status_code == 200
+        report = client.get("/api/v1/learning/progress/report_demo/report")
+
+        assert report.status_code == 200
+        data = report.json()
+        assert data["context"] == {
+            "education_stage": "junior",
+            "grade": "grade_8",
+            "subject": "Physics",
+            "learning_goal": "掌握力学基础",
+            "source": "manual",
+        }
+        assert data["summary"] == {
+            "total_objectives": 1,
+            "mastered_objectives": 0,
+            "learning_objectives": 0,
+            "new_objectives": 1,
+            "due_reviews": 0,
+            "active_error_records": 0,
+            "complete": False,
+        }
+        assert data["next"]["knowledge_point_id"] == "kp1"
+
+
+class TestAdminLearningOverview:
+    def test_returns_an_empty_monitoring_snapshot_before_students_study(self, client):
+        """管理员可获得平台级学习监控快照，而不是读取任一学生的完整路径。"""
+        response = client.get("/api/v1/learning/admin/overview")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "totals": {
+                "students": 0,
+                "active_paths": 0,
+                "objectives": 0,
+                "mastered_objectives": 0,
+                "due_reviews": 0,
+                "active_error_records": 0,
+            },
+            "students": [],
+        }
+
+    def test_counts_only_enabled_standard_user_learning_metrics(self, client, monkeypatch):
+        """平台快照忽略管理员和停用账号，且不返回路径或作答明细。"""
+        monkeypatch.setattr(
+            "deeptutor.api.routers.mastery_path.list_users",
+            lambda: [
+                {"id": "student-one", "role": "user", "disabled": False},
+                {"id": "admin-one", "role": "admin", "disabled": False},
+                {"id": "disabled-one", "role": "user", "disabled": True},
+            ],
+        )
+        client.post(
+            "/api/v1/learning/progress/overview_demo/init-modules",
+            json={"modules": [_module_payload()]},
+        )
+
+        response = client.get("/api/v1/learning/admin/overview")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["totals"] == {
+            "students": 1,
+            "active_paths": 1,
+            "objectives": 1,
+            "mastered_objectives": 0,
+            "due_reviews": 0,
+            "active_error_records": 0,
+        }
+        assert data["students"] == []
+
+    def test_reads_eligible_user_workspaces_without_returning_user_metrics(
+        self, client, tmp_path, monkeypatch
+    ):
+        """汇总从各用户自己的 learning 目录读取，但响应不含逐人学习数据。"""
+        monkeypatch.setattr(
+            "deeptutor.api.routers.mastery_path.LearningStore",
+            LearningStore,
+        )
+        monkeypatch.setattr(
+            "deeptutor.api.routers.mastery_path.list_users",
+            lambda: [
+                {"id": "student-one", "role": "user", "disabled": False},
+                {"id": "student-two", "role": "user", "disabled": False},
+            ],
+        )
+        monkeypatch.setattr(
+            "deeptutor.api.routers.mastery_path.scope_for_user",
+            lambda userId, is_admin: userId,
+        )
+
+        class TestPathService:
+            def __init__(self, userId: str) -> None:
+                self._userId = userId
+
+            def get_workspace_dir(self):
+                return tmp_path / self._userId / "workspace"
+
+        monkeypatch.setattr(
+            "deeptutor.api.routers.mastery_path.get_path_service_for_scope",
+            lambda userScope: TestPathService(userScope),
+        )
+        store = LearningStore(root=tmp_path / "student-one" / "workspace" / "learning")
+        store.save(
+            LearningProgress(
+                book_id="scoped_path",
+                modules=[
+                    LearningModule(
+                        id="module-one",
+                        name="Module one",
+                        order=0,
+                        knowledge_points=[
+                            KnowledgePoint(
+                                id="objective-one",
+                                name="Objective one",
+                                type=KnowledgeType.CONCEPT,
+                                module_id="module-one",
+                            )
+                        ],
+                    )
+                ],
+            )
+        )
+
+        response = client.get("/api/v1/learning/admin/overview")
+
+        assert response.status_code == 200
+        assert response.json()["totals"] == {
+            "students": 2,
+            "active_paths": 1,
+            "objectives": 1,
+            "mastered_objectives": 0,
+            "due_reviews": 0,
+            "active_error_records": 0,
+        }
+        assert response.json()["students"] == []
+
+    def test_rejects_standard_user_when_authentication_is_enabled(
+        self, app, client, monkeypatch
+    ):
+        """启用认证时，普通用户不能访问平台级学习监管接口。"""
+        monkeypatch.setattr("deeptutor.api.routers.auth.AUTH_ENABLED", True)
+        app.dependency_overrides[require_auth] = lambda: TokenPayload(
+            username="student",
+            role="user",
+            user_id="student-one",
+        )
+
+        response = client.get("/api/v1/learning/admin/overview")
+
+        assert response.status_code == 403
+
+
+class TestImportFromMarble:
+    def test_import_creates_a_hard_prerequisite_first_path(self, client):
+        """Marble 目标点导入后，现有精通路径先显示其硬性先修点。"""
+        response = client.post(
+            "/api/v1/learning/progress/marble_demo/import-from-marble",
+            json={"target_topic_ids": ["mt__00ZSLnB7p"], "include_soft": False},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["catalog"] == "marble"
+        progress = client.get("/api/v1/learning/progress/marble_demo").json()
+        ids = [
+            knowledge_point["id"]
+            for module in progress["modules"]
+            for knowledge_point in module["knowledge_points"]
+        ]
+        assert ids[-1] == "mt__00ZSLnB7p"
+        assert "mt_VBl1T1sFCM" in ids[:-1]
+
+    def test_import_rejects_unknown_marble_target(self, client):
+        """前端传入过期或伪造图谱 ID 时不能创建空学习路径。"""
+        response = client.post(
+            "/api/v1/learning/progress/marble_unknown/import-from-marble",
+            json={"target_topic_ids": ["not-a-marble-topic"]},
+        )
+
+        assert response.status_code == 422
 
 
 # -- POST /progress/{book_id}/generate-from-notebook ----------------------

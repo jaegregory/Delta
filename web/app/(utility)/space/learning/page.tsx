@@ -12,13 +12,22 @@ import {
   CircleDot,
   Circle,
   MessageSquare,
+  Plus,
+  Search,
 } from "lucide-react";
 
 import {
   fetchAllProgress,
+  fetchLearningReport,
   fetchMasteryMap,
   deleteProgress,
   redoProgress,
+  fetchMarbleSubjects,
+  importFromMarble,
+  searchMarbleTopics,
+  type MarbleSubject,
+  type MarbleTopic,
+  type LearningReport,
   type ProgressSummary,
   type MasteryMapResult,
   type ObjectiveStatus,
@@ -43,8 +52,21 @@ export default function MasteryPathPage() {
   const [paths, setPaths] = useState<ProgressSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<MasteryMapResult | null>(null);
+  const [report, setReport] = useState<LearningReport | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [showMarbleCreator, setShowMarbleCreator] = useState(false);
+  const [marbleSubjects, setMarbleSubjects] = useState<MarbleSubject[]>([]);
+  const [marbleTopics, setMarbleTopics] = useState<MarbleTopic[]>([]);
+  const [marbleSubject, setMarbleSubject] = useState("");
+  const [marbleQuery, setMarbleQuery] = useState("");
+  const [marbleGrade, setMarbleGrade] = useState("");
+  const [selectedMarbleTopic, setSelectedMarbleTopic] =
+    useState<MarbleTopic | null>(null);
+  const [includeSoftPrerequisites, setIncludeSoftPrerequisites] = useState(false);
+  const [loadingMarble, setLoadingMarble] = useState(false);
+  const [creatingMarblePath, setCreatingMarblePath] = useState(false);
+  const [marbleError, setMarbleError] = useState("");
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -67,8 +89,18 @@ export default function MasteryPathPage() {
   }, [loadList]);
 
   useEffect(() => {
+    if (!showMarbleCreator || marbleSubjects.length > 0) return;
+    fetchMarbleSubjects().then(setMarbleSubjects).catch(() => {
+      setMarbleError(
+        tr("暂时无法加载 Marble 图谱。", "Unable to load the Marble catalog."),
+      );
+    });
+  }, [marbleSubjects.length, showMarbleCreator, tr]);
+
+  useEffect(() => {
     if (!selected) {
       setDetail(null);
+      setReport(null);
       return;
     }
     let cancelled = false;
@@ -82,6 +114,21 @@ export default function MasteryPathPage() {
       })
       .finally(() => {
         if (!cancelled) setLoadingDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  useEffect(() => {
+    if (!selected) return;
+    let cancelled = false;
+    fetchLearningReport(selected)
+      .then((result) => {
+        if (!cancelled) setReport(result);
+      })
+      .catch(() => {
+        if (!cancelled) setReport(null);
       });
     return () => {
       cancelled = true;
@@ -121,6 +168,46 @@ export default function MasteryPathPage() {
     [tr],
   );
 
+  const handleSearchMarble = useCallback(async () => {
+    setLoadingMarble(true);
+    setMarbleError("");
+    try {
+      const result = await searchMarbleTopics(marbleQuery, marbleSubject);
+      setMarbleTopics(result.topics);
+    } catch {
+      setMarbleError(
+        tr("暂时无法搜索 Marble 图谱。", "Unable to search the Marble catalog."),
+      );
+    } finally {
+      setLoadingMarble(false);
+    }
+  }, [marbleQuery, marbleSubject, tr]);
+
+  const handleCreateMarblePath = useCallback(async () => {
+    if (!selectedMarbleTopic) return;
+    setCreatingMarblePath(true);
+    setMarbleError("");
+    const pathId = `marble_${selectedMarbleTopic.id}_${Date.now()}`;
+    try {
+      await importFromMarble(
+        pathId,
+        [selectedMarbleTopic.id],
+        includeSoftPrerequisites,
+        { education_stage: "primary", grade: marbleGrade },
+      );
+      setShowMarbleCreator(false);
+      setSelectedMarbleTopic(null);
+      await loadList();
+      setSelected(pathId);
+    } catch {
+      setMarbleError(
+        tr("创建学习路径失败，请稍后重试。", "Unable to create the learning path."),
+      );
+    } finally {
+      setCreatingMarblePath(false);
+    }
+  }, [includeSoftPrerequisites, loadList, selectedMarbleTopic, tr]);
+
   return (
     <div className="flex h-full">
       {/* Path list */}
@@ -138,6 +225,16 @@ export default function MasteryPathPage() {
               "Mastery-based learning: hard gate + spaced review",
             )}
           </p>
+          <button
+            onClick={() => {
+              setShowMarbleCreator(true);
+              setMarbleError("");
+            }}
+            className="mt-3 w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-md border border-[var(--border)] hover:bg-[var(--accent)] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {tr("从国际学习图谱创建", "Create from learning catalog")}
+          </button>
         </header>
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {loadingList ? (
@@ -203,6 +300,7 @@ export default function MasteryPathPage() {
         ) : (
           <MapView
             result={detail}
+            report={report}
             zh={!!zh}
             tr={tr}
             onContinue={() =>
@@ -213,6 +311,125 @@ export default function MasteryPathPage() {
           />
         )}
       </section>
+      {showMarbleCreator && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-xl rounded-lg border border-[var(--border)] bg-[var(--background)] shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--foreground)]">
+                  {tr("从 Marble 国际学习图谱创建", "Create from Marble learning catalog")}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--muted-foreground)]">
+                  {tr(
+                    "Marble 是国际小学学习参考，不是中国课标或教材；系统会先加入所选主题的前置知识。",
+                    "Marble is an international primary-learning reference, not a national curriculum or textbook. Prerequisites are added first.",
+                  )}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowMarbleCreator(false)}
+                className="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+              >
+                {tr("关闭", "Close")}
+              </button>
+            </div>
+            <div className="space-y-3 px-5 py-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                <select
+                  value={marbleSubject}
+                  onChange={(event) => setMarbleSubject(event.target.value)}
+                  className="rounded-md border border-[var(--border)] bg-transparent px-3 py-2 text-sm"
+                >
+                  <option value="">{tr("全部学科", "All subjects")}</option>
+                  {marbleSubjects.map((subject) => (
+                    <option key={subject.subject} value={subject.subject}>
+                      {subject.subject} ({subject.topic_count})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <input
+                    value={marbleQuery}
+                    onChange={(event) => setMarbleQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") handleSearchMarble();
+                    }}
+                    placeholder={tr("搜索主题", "Search topics")}
+                    className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-transparent px-3 py-2 text-sm"
+                  />
+                  <button
+                    onClick={handleSearchMarble}
+                    disabled={loadingMarble}
+                    className="flex items-center gap-1 rounded-md bg-[var(--primary)] px-3 py-2 text-xs text-[var(--primary-foreground)] disabled:opacity-60 cursor-pointer"
+                  >
+                    {loadingMarble ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    {tr("搜索", "Search")}
+                  </button>
+                </div>
+              </div>
+              <label className="block text-xs text-[var(--muted-foreground)]">
+                {tr("学习年级（可选）", "Learner grade (optional)")}
+                <input
+                  value={marbleGrade}
+                  onChange={(event) => setMarbleGrade(event.target.value)}
+                  placeholder={tr("例如：五年级", "For example: Grade 5")}
+                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="max-h-52 overflow-y-auto rounded-md border border-[var(--border)] p-1">
+                {marbleTopics.length === 0 ? (
+                  <p className="px-2 py-5 text-center text-xs text-[var(--muted-foreground)]">
+                    {tr("选择学科或输入关键词后搜索。", "Choose a subject or enter a search term.")}
+                  </p>
+                ) : (
+                  marbleTopics.map((topic) => (
+                    <button
+                      key={topic.id}
+                      onClick={() => setSelectedMarbleTopic(topic)}
+                      className={`w-full rounded px-2 py-2 text-left text-sm cursor-pointer ${
+                        selectedMarbleTopic?.id === topic.id
+                          ? "bg-[var(--primary)]/10"
+                          : "hover:bg-[var(--accent)]"
+                      }`}
+                    >
+                      <div className="text-[var(--foreground)]">{topic.name}</div>
+                      <div className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                        {topic.subject} · {topic.type}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+              <label className="flex items-start gap-2 text-xs text-[var(--muted-foreground)]">
+                <input
+                  type="checkbox"
+                  checked={includeSoftPrerequisites}
+                  onChange={(event) => setIncludeSoftPrerequisites(event.target.checked)}
+                  className="mt-0.5"
+                />
+                {tr("同时加入推荐性的软前置知识", "Also include recommended soft prerequisites")}
+              </label>
+              {marbleError && <p className="text-xs text-red-500">{marbleError}</p>}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+              <button
+                onClick={() => setShowMarbleCreator(false)}
+                className="rounded-md px-3 py-2 text-sm hover:bg-[var(--accent)] cursor-pointer"
+              >
+                {tr("取消", "Cancel")}
+              </button>
+              <button
+                onClick={handleCreateMarblePath}
+                disabled={!selectedMarbleTopic || creatingMarblePath}
+                className="flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-2 text-sm text-[var(--primary-foreground)] disabled:opacity-60 cursor-pointer"
+              >
+                {creatingMarblePath && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {tr("创建学习路径", "Create learning path")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -251,6 +468,7 @@ function StatusIcon({ status }: { status: ObjectiveStatus }) {
 
 function MapView({
   result,
+  report,
   zh,
   tr,
   onContinue,
@@ -258,6 +476,7 @@ function MapView({
   onDelete,
 }: {
   result: MasteryMapResult;
+  report: LearningReport | null;
   zh: boolean;
   tr: (cn: string, en: string) => string;
   onContinue: () => void;
@@ -332,6 +551,8 @@ function MapView({
         </div>
       </button>
 
+      {report && <LearningReportCard report={report} tr={tr} />}
+
       {/* Module / objective map */}
       <div className="mt-5 space-y-4">
         {map.modules.map((module) => (
@@ -367,6 +588,97 @@ function MapView({
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function LearningReportCard({
+  report,
+  tr,
+}: {
+  report: LearningReport;
+  tr: (cn: string, en: string) => string;
+}) {
+  const contextLine = [
+    report.context.grade,
+    report.context.subject,
+    report.context.learning_goal,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <section className="mt-5 rounded-lg border border-[var(--border)] bg-[var(--accent)]/35 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-medium text-[var(--foreground)]">
+            {tr("学习报告", "Learning report")}
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--muted-foreground)]">
+            {contextLine ||
+              tr(
+                "尚未填写年级、学科或学习目标。",
+                "No grade, subject, or learning goal has been recorded yet.",
+              )}
+          </p>
+        </div>
+        <span className="rounded-full bg-[var(--background)] px-2 py-1 text-xs text-[var(--muted-foreground)]">
+          {report.summary.complete
+            ? tr("已完成", "Complete")
+            : tr("进行中", "In progress")}
+        </span>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <ReportMetric
+          label={tr("已掌握", "Mastered")}
+          value={`${report.summary.mastered_objectives}/${report.summary.total_objectives}`}
+        />
+        <ReportMetric
+          label={tr("学习中", "Learning")}
+          value={String(report.summary.learning_objectives)}
+        />
+        <ReportMetric
+          label={tr("待复习", "Due reviews")}
+          value={String(report.summary.due_reviews)}
+        />
+        <ReportMetric
+          label={tr("待订正", "Open errors")}
+          value={String(report.summary.active_error_records)}
+        />
+      </div>
+
+      {report.needs_attention.length > 0 && (
+        <div className="mt-4 border-t border-[var(--border)] pt-3">
+          <p className="text-xs font-medium text-[var(--foreground)]">
+            {tr("需要加强", "Needs attention")}
+          </p>
+          <div className="mt-1.5 space-y-1">
+            {report.needs_attention.map((point) => (
+              <div
+                key={point.id}
+                className="flex items-center justify-between gap-3 text-xs text-[var(--muted-foreground)]"
+              >
+                <span className="truncate">{point.name}</span>
+                <span className="shrink-0 tabular-nums">
+                  {Math.round(point.mastery * 100)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReportMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
+      <div className="text-[11px] text-[var(--muted-foreground)]">{label}</div>
+      <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--foreground)]">
+        {value}
       </div>
     </div>
   );

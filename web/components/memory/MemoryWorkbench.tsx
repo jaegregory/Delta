@@ -152,19 +152,19 @@ interface NavEntry {
 }
 
 const L2_NAV: NavEntry[] = [
-  { key: "chat", icon: MessageSquare, label: "Chat" },
-  { key: "notebook", icon: NotebookPen, label: "Notebook" },
-  { key: "quiz", icon: ClipboardList, label: "Quiz" },
-  { key: "kb", icon: BookOpen, label: "Knowledge base" },
-  { key: "book", icon: Library, label: "Book" },
-  { key: "partner", icon: Bot, label: "Partner" },
-  { key: "cowriter", icon: PenLine, label: "Co-writer" },
+  { key: "chat", icon: MessageSquare, label: "聊天" },
+  { key: "notebook", icon: NotebookPen, label: "笔记本" },
+  { key: "quiz", icon: ClipboardList, label: "测验" },
+  { key: "kb", icon: BookOpen, label: "知识库" },
+  { key: "book", icon: Library, label: "书籍" },
+  { key: "partner", icon: Bot, label: "伙伴" },
+  { key: "cowriter", icon: PenLine, label: "智能写作" },
 ];
 
 const L3_NAV: NavEntry[] = [
-  { key: "recent", icon: Network, label: "Recent summary" },
-  { key: "profile", icon: Network, label: "User profile" },
-  { key: "scope", icon: Network, label: "Knowledge scope" },
+  { key: "recent", icon: Network, label: "近期总结" },
+  { key: "profile", icon: Network, label: "用户画像" },
+  { key: "scope", icon: Network, label: "知识范围" },
 ];
 
 type ViewMode = "plain" | "lines";

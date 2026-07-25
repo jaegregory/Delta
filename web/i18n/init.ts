@@ -2,14 +2,15 @@ import i18n, { type Resource } from "i18next";
 import { initReactI18next } from "react-i18next";
 
 import enApp from "@/locales/en/app.json";
+import zhApp from "@/locales/zh/app.json";
 
 export type AppLanguage = "en" | "zh";
 
 export function normalizeLanguage(lang: unknown): AppLanguage {
-  if (!lang) return "en";
+  if (!lang) return "zh";
   const s = String(lang).toLowerCase();
-  if (s === "zh" || s === "cn" || s === "chinese") return "zh";
-  return "en";
+  if (s === "en" || s === "english" || s === "en-us" || s === "en-gb") return "en";
+  return "zh";
 }
 
 let _initialized = false;
@@ -19,12 +20,13 @@ export function initI18n(language?: unknown) {
 
   const resources: Resource = {
     en: { app: enApp },
+    zh: { app: zhApp },
   };
 
   i18n.use(initReactI18next).init({
     resources,
     lng: normalizeLanguage(language),
-    fallbackLng: "en",
+    fallbackLng: "zh",
     // Use a single default namespace to keep lookups simple.
     // We intentionally keep keySeparator disabled so keys like "Generating..." remain valid.
     defaultNS: "app",
@@ -42,9 +44,10 @@ export function initI18n(language?: unknown) {
 }
 
 export async function ensureLanguage(language: AppLanguage) {
+  // zh is now loaded statically; only en re-load is dynamically imported.
   if (i18n.hasResourceBundle(language, "app")) return;
-  if (language === "zh") {
-    const zhApp = (await import("@/locales/zh/app.json")).default;
-    i18n.addResourceBundle("zh", "app", zhApp, true, true);
+  if (language === "en") {
+    // Already loaded statically — no-op.
+    return;
   }
 }

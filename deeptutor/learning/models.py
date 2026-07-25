@@ -182,10 +182,28 @@ class PendingQuestion(BaseModel):
     created_at: float = Field(default_factory=time.time)
 
 
+class LearningContext(BaseModel):
+    """一条学习路径的 K12 教学语境。
+
+    该对象只保存学生主动填写的学习目标，不伪造教材版本、学校进度或
+    中国课标对齐结果；这类数据必须在取得授权后单独接入。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    education_stage: str = ""
+    grade: str = ""
+    subject: str = ""
+    learning_goal: str = ""
+    source: str = "manual"
+
+
 class LearningProgress(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     book_id: str
+    # 路径级学习语境供学习报告和家长查看，旧进度文件缺少它时自动采用默认值。
+    learning_context: LearningContext = Field(default_factory=LearningContext)
     diagnostic: DiagnosticResult | None = None
     modules: list[LearningModule] = Field(default_factory=list)
     current_module_id: str = ""
@@ -226,5 +244,6 @@ __all__ = [
     "RepetitionState",
     "ReviewTask",
     "PendingQuestion",
+    "LearningContext",
     "LearningProgress",
 ]

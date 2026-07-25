@@ -56,10 +56,10 @@ export default function RegisterPage() {
       {/* Logo / Title */}
       <div className="text-center mb-8">
         <h1 className="font-serif text-2xl font-semibold text-[var(--foreground)] tracking-tight">
-          DeepTutor
+          Delta
         </h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          {t("Create your account")}
+          智学伴 AI 家教
         </p>
       </div>
 
@@ -184,7 +184,7 @@ export default function RegisterPage() {
       </p>
 
       <p className="mt-3 text-center text-xs text-[var(--muted-foreground)]">
-        DeepTutor · Agent-Native Learning
+        Delta 智学伴 · 让每一步学习更清楚
       </p>
     </div>
   );

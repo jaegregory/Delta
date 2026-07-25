@@ -182,6 +182,10 @@ DeepTutor is an agent-native learning workspace that connects tutoring, problem 
 - **Connected learning context** — Knowledge bases, books, Co-Writer drafts, notebooks, question banks, personas, and Memory stay available across every workflow instead of living in isolated tools.
 - **Subagents and Partners** — consult a live coding CLI (Claude Code, Codex, Gemini, Kimi, opencode, or MiMo) or a Partner from any turn (or import their past conversations), and run persistent IM companions on the same brain.
 - **Multi-engine knowledge** — versioned RAG libraries across LlamaIndex, PageIndex, GraphRAG, LightRAG, or a linked Obsidian vault, with pluggable document parsing.
+
+### Marble international primary-learning catalog (local integration)
+
+This branch can create a Mastery Path from a selected **Marble** topic and its prerequisite graph. It is an optional international primary-learning reference only: it is **not** a China national curriculum, a textbook, or a curriculum-alignment claim. The catalog source, attribution, and its separate licenses are bundled in [`deeptutor/resources/marble_taxonomy/NOTICE.md`](deeptutor/resources/marble_taxonomy/NOTICE.md). In particular, Marble's database is licensed under ODbL 1.0 and its authored topic content under CC BY-SA 4.0; those terms apply to the bundled Marble material independently from DeepTutor's Apache-2.0 license.
 - **Extensible tools and skills** — built-in tools, MCP servers, image / video / voice generation models, and installable community skills from EduHub.
 - **Inspectable memory** — L1 traces, L2 surface summaries, and L3 synthesis make personalization visible and editable, with a Memory Graph that traces every claim back to its evidence.
 

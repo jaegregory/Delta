@@ -37,13 +37,13 @@ interface NavEntry {
 }
 
 const L1_NAV: NavEntry[] = [
-  { key: "chat", icon: MessageSquare, label: "Chat" },
-  { key: "notebook", icon: NotebookPen, label: "Notebook" },
-  { key: "quiz", icon: ClipboardList, label: "Quiz" },
-  { key: "kb", icon: BookOpen, label: "Knowledge base" },
-  { key: "book", icon: Library, label: "Book" },
-  { key: "partner", icon: Bot, label: "Partner" },
-  { key: "cowriter", icon: PenLine, label: "Co-writer" },
+  { key: "chat", icon: MessageSquare, label: "聊天" },
+  { key: "notebook", icon: NotebookPen, label: "笔记本" },
+  { key: "quiz", icon: ClipboardList, label: "测验" },
+  { key: "kb", icon: BookOpen, label: "知识库" },
+  { key: "book", icon: Library, label: "书籍" },
+  { key: "partner", icon: Bot, label: "伙伴" },
+  { key: "cowriter", icon: PenLine, label: "智能写作" },
 ];
 
 interface SnapshotResponse {

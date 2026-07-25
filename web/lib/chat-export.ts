@@ -17,9 +17,9 @@ export interface ExportableMessage {
 }
 
 function roleHeading(role: string): string {
-  if (role === "user") return "User";
-  if (role === "assistant") return "Assistant";
-  return "System";
+  if (role === "user") return "用户";
+  if (role === "assistant") return "助手";
+  return "系统";
 }
 
 function formatAttachments(attachments?: ExportableAttachment[]): string {

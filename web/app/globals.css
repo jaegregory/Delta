@@ -23,26 +23,26 @@
      keep bg essentially white, save the visible warmth for accents. */
   :root {
     color-scheme: light;
-    --background: #fdfcf9;
-    --foreground: #1c1816;
-    --card: #ffffff;
-    --card-foreground: #1c1816;
-    --popover: #ffffff;
-    --popover-foreground: #1c1816;
-    --primary: #b0501e;
+    --background: #f7fbf9;
+    --foreground: #243a34;
+    --card: #fefffe;
+    --card-foreground: #243a34;
+    --popover: #fefffe;
+    --popover-foreground: #243a34;
+    --primary: #168a6a;
     --primary-foreground: #ffffff;
-    --secondary: #f5f2ea;
-    --secondary-foreground: #1c1816;
-    --muted: #f1ede2;
-    --muted-foreground: #6d645a;
-    --accent: #ece7d8;
-    --accent-foreground: #1c1816;
-    --destructive: #c53a2c;
+    --secondary: #edf5f1;
+    --secondary-foreground: #243a34;
+    --muted: #e8f1ed;
+    --muted-foreground: #61756f;
+    --accent: #dcefe7;
+    --accent-foreground: #243a34;
+    --destructive: #c94b35;
     --destructive-foreground: #ffffff;
-    --border: #e6decc;
-    --input: #e6decc;
-    --ring: #b0501e;
-    --overlay: rgba(28, 24, 22, 0.42);
+    --border: #d9e6e1;
+    --input: #d9e6e1;
+    --ring: #168a6a;
+    --overlay: rgba(36, 58, 52, 0.42);
   }
 
   /* Dark — warm near-black, same terracotta family as Cream. */
@@ -76,26 +76,26 @@
      in the spirit of Codex/ChatGPT chrome. */
   .theme-snow {
     color-scheme: light;
-    --background: #ffffff;
-    --foreground: #0d0d0d;
-    --card: #ffffff;
-    --card-foreground: #0d0d0d;
-    --popover: #ffffff;
-    --popover-foreground: #0d0d0d;
-    --primary: #2563eb;
+    --background: #f7fbf9;
+    --foreground: #243a34;
+    --card: #fefffe;
+    --card-foreground: #243a34;
+    --popover: #fefffe;
+    --popover-foreground: #243a34;
+    --primary: #168a6a;
     --primary-foreground: #ffffff;
-    --secondary: #f7f7f7;
-    --secondary-foreground: #0d0d0d;
-    --muted: #f2f2f2;
-    --muted-foreground: #6e6e6e;
-    --accent: #ececec;
-    --accent-foreground: #0d0d0d;
-    --destructive: #d92d20;
+    --secondary: #edf5f1;
+    --secondary-foreground: #243a34;
+    --muted: #e8f1ed;
+    --muted-foreground: #61756f;
+    --accent: #dcefe7;
+    --accent-foreground: #243a34;
+    --destructive: #c94b35;
     --destructive-foreground: #ffffff;
-    --border: #e5e5e5;
-    --input: #e5e5e5;
-    --ring: #2563eb;
-    --overlay: rgba(0, 0, 0, 0.4);
+    --border: #d9e6e1;
+    --input: #d9e6e1;
+    --ring: #168a6a;
+    --overlay: rgba(36, 58, 52, 0.42);
   }
 
   /* Glass — translucent purple panels on near-black. Slightly brighter

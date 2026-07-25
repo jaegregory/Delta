@@ -53,10 +53,10 @@ function LoginPageContent() {
       {/* Logo / Title */}
       <div className="text-center mb-8">
         <h1 className="font-serif text-2xl font-semibold text-[var(--foreground)] tracking-tight">
-          DeepTutor
+          Delta
         </h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          {t("Sign in to your account")}
+          智学伴 AI 家教
         </p>
       </div>
 
@@ -151,7 +151,7 @@ function LoginPageContent() {
       </p>
 
       <p className="mt-3 text-center text-xs text-[var(--muted-foreground)]">
-        DeepTutor · Agent-Native Learning
+        Delta 智学伴 · 让每一步学习更清楚
       </p>
     </div>
   );
@@ -162,7 +162,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div className="w-full max-w-sm text-center text-sm text-[var(--muted-foreground)]">
-          Loading sign in...
+          加载登录中…
         </div>
       }
     >
