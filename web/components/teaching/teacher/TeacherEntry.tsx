@@ -41,6 +41,20 @@ export function TeacherEntry() {
     loadDashboard();
   }, [loadDashboard]);
 
+  const handleEnterConsole = useCallback(
+    (lessonId: string) => {
+      router.push(`/teacher/console/${lessonId}`);
+    },
+    [router],
+  );
+
+  const handleViewBrief = useCallback(
+    (lessonId: string) => {
+      router.push(`/teacher/brief/${lessonId}`);
+    },
+    [router],
+  );
+
   // ── 加载状态 ──
   if (loading) {
     return (
@@ -136,9 +150,8 @@ export function TeacherEntry() {
                     </div>
                   </div>
                   <button
-                    onClick={() =>
-                      router.push(`/teacher/console/${cls.activeLesson!.lessonId}`)
-                    }
+                    type="button"
+                    onClick={() => handleEnterConsole(cls.activeLesson!.lessonId)}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
                   >
                     进入控制台
@@ -162,9 +175,8 @@ export function TeacherEntry() {
                     </div>
                   </div>
                   <button
-                    onClick={() =>
-                      router.push(`/teacher/brief/${cls.lastCompletedLesson!.lessonId}`)
-                    }
+                    type="button"
+                    onClick={() => handleViewBrief(cls.lastCompletedLesson!.lessonId)}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
                   >
                     查看简报

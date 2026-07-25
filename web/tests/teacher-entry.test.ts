@@ -109,3 +109,78 @@ test("mockGetTeacherDashboard 所有字段都有值", async () => {
     // activeLesson 和 lastCompletedLesson 可为 null
   }
 });
+
+// ── CTA 导航目标 ──
+
+/** 根据 dashboard 数据构造 CTA 目标 URL */
+function consoleUrl(lessonId: string): string {
+  return `/teacher/console/${lessonId}`;
+}
+
+function briefUrl(lessonId: string): string {
+  return `/teacher/brief/${lessonId}`;
+}
+
+test("activeLesson 存在时 lessonId 非空，可导航至控制台", async () => {
+  const dashboard = await mockGetTeacherDashboard();
+  for (const cls of dashboard.classes) {
+    if (cls.activeLesson) {
+      assert.ok(cls.activeLesson.lessonId.length > 0, "activeLesson.lessonId 不能为空");
+      const url = consoleUrl(cls.activeLesson.lessonId);
+      assert.ok(url.startsWith("/teacher/console/"));
+      assert.ok(url.length > "/teacher/console/".length);
+    }
+  }
+});
+
+test("lastCompletedLesson 存在时 lessonId 非空，可导航至简报", async () => {
+  const dashboard = await mockGetTeacherDashboard();
+  for (const cls of dashboard.classes) {
+    if (cls.lastCompletedLesson) {
+      assert.ok(cls.lastCompletedLesson.lessonId.length > 0, "lastCompletedLesson.lessonId 不能为空");
+      const url = briefUrl(cls.lastCompletedLesson.lessonId);
+      assert.ok(url.startsWith("/teacher/brief/"));
+      assert.ok(url.length > "/teacher/brief/".length);
+    }
+  }
+});
+
+test("控制台 CTA 目标 URL 与 mock lesson ID 一致", async () => {
+  const dashboard = await mockGetTeacherDashboard();
+  const clsA = dashboard.classes.find((c) => c.classId === MOCK_CLASS.id);
+  assert.ok(clsA?.activeLesson);
+  // 验证 lessonId 来自 MOCK_LESSON
+  const { MOCK_LESSON } = await import("../lib/teaching-mock");
+  assert.equal(clsA!.activeLesson!.lessonId, MOCK_LESSON.id);
+  assert.equal(consoleUrl(clsA!.activeLesson!.lessonId), `/teacher/console/${MOCK_LESSON.id}`);
+});
+
+test("简报 CTA 目标 URL 与 mock lesson ID 一致", async () => {
+  const dashboard = await mockGetTeacherDashboard();
+  const clsB = dashboard.classes.find((c) => c.classId === MOCK_CLASS_B.id);
+  assert.ok(clsB?.lastCompletedLesson);
+  const { MOCK_LESSON_B } = await import("../lib/teaching-mock");
+  assert.equal(clsB!.lastCompletedLesson!.lessonId, MOCK_LESSON_B.id);
+  assert.equal(briefUrl(clsB!.lastCompletedLesson!.lessonId), `/teacher/brief/${MOCK_LESSON_B.id}`);
+});
+
+test("两类班级至少各有一个导航 CTA 可用", async () => {
+  const dashboard = await mockGetTeacherDashboard();
+  const ctaKinds = dashboard.classes.map((c) => ({
+    name: c.className,
+    hasConsole: c.activeLesson !== null,
+    hasBrief: c.lastCompletedLesson !== null,
+  }));
+  // A 班：有控制台 CTA
+  const clsA = ctaKinds.find((c) => c.name === "初二英语A班");
+  assert.ok(clsA);
+  assert.ok(clsA.hasConsole, "初二英语A班应有 control CTA");
+  // B 班：有简报 CTA
+  const clsB = ctaKinds.find((c) => c.name === "初一英语B班");
+  assert.ok(clsB);
+  assert.ok(clsB.hasBrief, "初一英语B班应有 brief CTA");
+  // 每班至少有一个 CTA 可用
+  for (const c of ctaKinds) {
+    assert.ok(c.hasConsole || c.hasBrief, `${c.name} 应至少有一个导航 CTA`);
+  }
+});
