@@ -6,13 +6,19 @@ import {
   BookOpen,
   Users,
   FileText,
+  Play,
 } from "lucide-react";
 
 const NAV_ITEMS = [
   {
+    label: "工作台",
+    href: "/teacher",
+    icon: LayoutDashboard,
+  },
+  {
     label: "本课控制台",
     href: "/teacher/console/l001-0001-0001-0000",
-    icon: LayoutDashboard,
+    icon: Play,
   },
   {
     label: "课后简报",
@@ -43,9 +49,12 @@ export function TeacherSidebar() {
       {/* 导航 */}
       <nav className="flex-1 px-2 py-3 space-y-1 overflow-y-auto">
         {NAV_ITEMS.map((item) => {
-          const isActive = pathname.startsWith(
-            item.href.replace(/\/[^/]+$/, ""),
-          );
+          const isActive =
+            item.href === "/teacher"
+              ? pathname === "/teacher"
+              : pathname.startsWith(
+                  item.href.replace(/\/[^/]+$/, ""),
+                );
           return (
             <button
               key={item.href}

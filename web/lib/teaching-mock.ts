@@ -130,6 +130,8 @@ export const MOCK_SEGMENTS: ArticleSegment[] = [
 
 // ── 班级 ──
 
+const CLASS2_ID = "c002-0001-0001-0000";
+
 export const MOCK_CLASS: Class = {
   id: CLASS_ID,
   institution_id: INST_ID,
@@ -141,6 +143,21 @@ export const MOCK_CLASS: Class = {
   created_at: "2026-07-10T00:00:00Z",
   updated_at: "2026-07-20T10:00:00Z",
 };
+
+export const MOCK_CLASS_B: Class = {
+  id: CLASS2_ID,
+  institution_id: INST_ID,
+  name: "初一英语B班",
+  grade_label: "七年级",
+  teacher_user_id: "t001",
+  student_user_ids: ["s101", "s102", "s103", "s104", "s105", "s106", "s107"],
+  max_students: 8,
+  created_at: "2026-07-12T00:00:00Z",
+  updated_at: "2026-07-25T08:00:00Z",
+};
+
+/** 老师所有班级 */
+export const MOCK_CLASSES: Class[] = [MOCK_CLASS, MOCK_CLASS_B];
 
 // ── 文章 ──
 
@@ -159,6 +176,36 @@ export const MOCK_ARTICLE: Article = {
   updated_at: "2026-07-25T12:00:00Z",
 };
 
+const ARTICLE2_ID = "a002-0001-0001-0000";
+
+export const MOCK_ARTICLE_B: Article = {
+  id: ARTICLE2_ID,
+  institution_id: INST_ID,
+  class_id: CLASS2_ID,
+  title: "Lesson 5: No Wrong Numbers",
+  body: "Mr. James Scott has a garage in Silbury and now he has just bought another garage in Pinhurst. Pinhurst is only five miles from Silbury, but Mr. Scott cannot get a telephone for his new garage, so he has just bought twelve pigeons.",
+  source_note: "新概念英语第二册第5课，已获授权",
+  lesson_date: "2026-07-24",
+  teacher_user_id: "t001",
+  status: "confirmed",
+  created_at: "2026-07-23T10:00:00Z",
+  updated_at: "2026-07-23T14:00:00Z",
+};
+
+export const MOCK_ARTICLE_C: Article = {
+  id: "a003-0001-0001-0000",
+  institution_id: INST_ID,
+  class_id: CLASS_ID,
+  title: "Lesson 3: Please Send Me a Card",
+  body: "Postcards always spoil my holidays. Last summer, I went to Italy. I visited museums and sat in public gardens. A friendly waiter taught me a few words of Italian.",
+  source_note: "新概念英语第二册第3课，已获授权",
+  lesson_date: "2026-07-28",
+  teacher_user_id: "t001",
+  status: "draft",
+  created_at: "2026-07-25T16:00:00Z",
+  updated_at: "2026-07-25T16:00:00Z",
+};
+
 // ── 课堂 ──
 
 export const MOCK_LESSON: Lesson = {
@@ -173,6 +220,22 @@ export const MOCK_LESSON: Lesson = {
   ended_at: null,
   created_at: "2026-07-26T08:00:00Z",
   updated_at: "2026-07-26T08:00:00Z",
+};
+
+const LESSON2_ID = "l002-0001-0001-0000";
+
+export const MOCK_LESSON_B: Lesson = {
+  id: LESSON2_ID,
+  institution_id: INST_ID,
+  class_id: CLASS2_ID,
+  article_id: ARTICLE2_ID,
+  teacher_user_id: "t001",
+  lesson_date: "2026-07-24",
+  status: "completed",
+  started_at: "2026-07-24T08:00:00Z",
+  ended_at: "2026-07-24T09:30:00Z",
+  created_at: "2026-07-24T08:00:00Z",
+  updated_at: "2026-07-24T09:30:00Z",
 };
 
 // ── 学生课堂状态 ──
@@ -586,4 +649,68 @@ export async function mockGetLesson(): Promise<Lesson> {
 export async function mockGetClass(): Promise<Class> {
   await delay();
   return { ...MOCK_CLASS };
+}
+
+// ── 教师入口页 ──
+
+import type { TeacherDashboard } from "./teaching-types";
+
+const ALL_ARTICLES = [MOCK_ARTICLE, MOCK_ARTICLE_B, MOCK_ARTICLE_C];
+const ALL_LESSONS = [MOCK_LESSON, MOCK_LESSON_B];
+
+/** 获取教师入口仪表盘数据 */
+export async function mockGetTeacherDashboard(): Promise<TeacherDashboard> {
+  await delay(300);
+
+  return {
+    teacherName: "王老师",
+    classes: [
+      {
+        classId: CLASS_ID,
+        className: "初二英语A班",
+        gradeLabel: "八年级",
+        studentCount: MOCK_STUDENTS.length,
+        recentArticles: [
+          {
+            id: ARTICLE_ID,
+            title: "Lesson 1: A Private Conversation",
+            lessonDate: "2026-07-26",
+            status: "confirmed",
+          },
+          {
+            id: "a003-0001-0001-0000",
+            title: "Lesson 3: Please Send Me a Card",
+            lessonDate: "2026-07-28",
+            status: "draft",
+          },
+        ],
+        activeLesson: {
+          lessonId: LESSON_ID,
+          articleTitle: "Lesson 1: A Private Conversation",
+          lessonDate: "2026-07-26",
+        },
+        lastCompletedLesson: null,
+      },
+      {
+        classId: CLASS2_ID,
+        className: "初一英语B班",
+        gradeLabel: "七年级",
+        studentCount: 7,
+        recentArticles: [
+          {
+            id: ARTICLE2_ID,
+            title: "Lesson 5: No Wrong Numbers",
+            lessonDate: "2026-07-24",
+            status: "confirmed",
+          },
+        ],
+        activeLesson: null,
+        lastCompletedLesson: {
+          lessonId: LESSON2_ID,
+          articleTitle: "Lesson 5: No Wrong Numbers",
+          lessonDate: "2026-07-24",
+        },
+      },
+    ],
+  };
 }

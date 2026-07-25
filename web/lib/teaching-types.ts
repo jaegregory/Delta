@@ -280,3 +280,33 @@ export interface CreateEvidenceRequest {
 export interface EndLessonRequest {
   status: "completed";
 }
+
+// ── 教师入口页聚合类型 ──
+
+export interface TeacherClassEntry {
+  classId: string;
+  className: string;
+  gradeLabel: string;
+  studentCount: number;
+  recentArticles: TeacherArticleEntry[];
+  activeLesson: TeacherLessonEntry | null;
+  lastCompletedLesson: TeacherLessonEntry | null;
+}
+
+export interface TeacherArticleEntry {
+  id: string;
+  title: string;
+  lessonDate: string;
+  status: ArticleStatus;
+}
+
+export interface TeacherLessonEntry {
+  lessonId: string;
+  articleTitle: string;
+  lessonDate: string;
+}
+
+export interface TeacherDashboard {
+  teacherName: string;
+  classes: TeacherClassEntry[];
+}
