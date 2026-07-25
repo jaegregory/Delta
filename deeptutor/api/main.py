@@ -330,6 +330,7 @@ from deeptutor.api.routers import (
     skills,
     subagents,
     system,
+    teaching,
     unified_ws,
     voice,
 )
@@ -373,6 +374,12 @@ app.include_router(
     mastery_path.router,
     prefix="/api/v1/learning",
     tags=["mastery-path"],
+    dependencies=_auth,
+)
+app.include_router(
+    teaching.router,
+    prefix="/api/v1/teaching",
+    tags=["teaching"],
     dependencies=_auth,
 )
 app.include_router(
