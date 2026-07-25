@@ -1,7 +1,7 @@
 """教学 API 生产集成测试 —— 使用真实 FastAPI app + 真实 auth 依赖 + 真实 TeachingStore
 
 完全自包含：通过 dependency_overrides 注入 authenticated user + isolated TeachingStore。
-不依赖外部 auth 状态、测试顺序、app.add_middleware 或其他模块的 monkeypatch。
+使用请求头驱动的单一 auth override，同一测试内 admin / teacher / student 可共存。
 fixture teardown 时完整还原 dependency_overrides 防污染。
 """
 
@@ -10,12 +10,18 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fastapi import Header
 from fastapi.testclient import TestClient
 
 from deeptutor.api.main import app
 from deeptutor.api.routers.auth import require_auth
 
 PREFIX = "/api/v1/teaching"
+
+# ── 自定义请求头（与 require_auth 的 Header/Coookie 参数不冲突） ───────────
+_HDR_ROLE = "x-test-role"
+_HDR_USER_ID = "x-test-user-id"
+_HDR_USERNAME = "x-test-username"
 
 # ── 常量 ────────────────────────────────────────────────────────────────────
 _ADMIN_ID = "test-admin"
@@ -26,89 +32,110 @@ _STUDENT2_ID = "test-student2"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# Fixture: 自包含的认证注入 + 隔离的 TeachingStore
+# 单一请求头驱动的 auth override（同时支持 admin / teacher / student）
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def _build_require_auth_override(user_id: str, username: str, role: str):
-    """构造 require_auth dependency override，注入指定当前用户。"""
+def _build_header_driven_auth_override():
+    """构造单个 require_auth override：从 X-Test-* 请求头读取身份。
+
+    返回的真实 TokenPayload 使 require_admin 的 payload 非 None，避免 403。
+    """
     from deeptutor.multi_user.context import set_current_user
     from deeptutor.multi_user.models import CurrentUser
     from deeptutor.multi_user.paths import admin_scope, scope_for_user
+    from deeptutor.services.auth import TokenPayload
 
     async def _override(
-        authorization: str | None = None,
-        dt_token: str | None = None,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        dt_token: str | None = Header(default=None, alias="Cookie"),
+        x_test_role: str = Header(default="admin", alias=_HDR_ROLE),
+        x_test_user_id: str = Header(default=_ADMIN_ID, alias=_HDR_USER_ID),
+        x_test_username: str = Header(default=_ADMIN_USERNAME, alias=_HDR_USERNAME),
     ):
-        is_admin = role == "admin"
-        scope = admin_scope() if is_admin else scope_for_user(user_id, is_admin=False)
-        set_current_user(CurrentUser(id=user_id, username=username, role=role, scope=scope))
-        return None
+        is_admin = x_test_role == "admin"
+        scope = admin_scope() if is_admin else scope_for_user(x_test_user_id, is_admin=False)
+        user = CurrentUser(id=x_test_user_id, username=x_test_username, role=x_test_role, scope=scope)
+        set_current_user(user)
+        return TokenPayload(username=x_test_username, role=x_test_role, user_id=x_test_user_id)
 
     return _override
 
 
-def _build_get_teaching_service_override(tmp_path: Path):
-    """构造 get_teaching_service dependency override，使用 tmp_path 隔离存储。"""
+def _install_auth_override() -> object:
+    """在 app 上安装单一 header-driven auth override，返回旧值供还原。"""
+    orig = app.dependency_overrides.get(require_auth)
+    app.dependency_overrides[require_auth] = _build_header_driven_auth_override()
+    return orig
+
+
+def _uninstall_auth_override(orig: object | None) -> None:
+    """还原 require_auth 的 dependency_override。"""
+    if orig is not None:
+        app.dependency_overrides[require_auth] = orig
+    else:
+        app.dependency_overrides.pop(require_auth, None)
+
+
+def _install_store_override(tmp_path: Path) -> object:
+    """安装 TeachingStore override，返回旧值供还原。"""
+    from deeptutor.api.routers.teaching import get_teaching_service
     from deeptutor.teaching.service import TeachingService
     from deeptutor.teaching.storage import TeachingStore
 
-    def _override():
+    def _store_override():
         return TeachingService(TeachingStore(root=tmp_path / "teaching_data"))
 
-    return _override
+    orig = app.dependency_overrides.get(get_teaching_service)
+    app.dependency_overrides[get_teaching_service] = _store_override
+    return orig
+
+
+def _uninstall_store_override(orig: object | None) -> None:
+    """还原 get_teaching_service 的 dependency_override。"""
+    from deeptutor.api.routers.teaching import get_teaching_service
+
+    if orig is not None:
+        app.dependency_overrides[get_teaching_service] = orig
+    else:
+        app.dependency_overrides.pop(get_teaching_service, None)
+
+
+_DEFAULT_ADMIN_HEADERS = {
+    _HDR_ROLE: "admin",
+    _HDR_USER_ID: _ADMIN_ID,
+    _HDR_USERNAME: _ADMIN_USERNAME,
+}
+
+_DEFAULT_TEACHER_HEADERS = {
+    _HDR_ROLE: "user",
+    _HDR_USER_ID: _TEACHER_ID,
+    _HDR_USERNAME: "TeacherWang",
+}
 
 
 @pytest.fixture
 def client_admin(tmp_path: Path) -> TestClient:
-    """global admin (role=="admin") 身份的 TestClient + 隔离 TeachingStore。"""
-    from deeptutor.api.routers.teaching import get_teaching_service
-
-    orig_auth = app.dependency_overrides.get(require_auth)
-    orig_svc = app.dependency_overrides.get(get_teaching_service)
-
-    app.dependency_overrides[require_auth] = _build_require_auth_override(
-        _ADMIN_ID, _ADMIN_USERNAME, "admin"
-    )
-    app.dependency_overrides[get_teaching_service] = _build_get_teaching_service_override(tmp_path)
-
+    """admin 身份 TestClient。携带 X-Test-Role: admin 头，共享 tmp_path store。"""
+    orig_auth = _install_auth_override()
+    orig_svc = _install_store_override(tmp_path)
     try:
-        yield TestClient(app)
+        yield TestClient(app, headers=_DEFAULT_ADMIN_HEADERS)
     finally:
-        if orig_auth is not None:
-            app.dependency_overrides[require_auth] = orig_auth
-        else:
-            app.dependency_overrides.pop(require_auth, None)
-        if orig_svc is not None:
-            app.dependency_overrides[get_teaching_service] = orig_svc
-        else:
-            app.dependency_overrides.pop(get_teaching_service, None)
+        _uninstall_auth_override(orig_auth)
+        _uninstall_store_override(orig_svc)
 
 
 @pytest.fixture
 def client_teacher(tmp_path: Path) -> TestClient:
-    """teacher (role=="user") 身份的 TestClient + 隔离 TeachingStore。"""
-    from deeptutor.api.routers.teaching import get_teaching_service
-
-    orig_auth = app.dependency_overrides.get(require_auth)
-    orig_svc = app.dependency_overrides.get(get_teaching_service)
-
-    app.dependency_overrides[require_auth] = _build_require_auth_override(
-        _TEACHER_ID, "王老师", "user"
-    )
-    app.dependency_overrides[get_teaching_service] = _build_get_teaching_service_override(tmp_path)
-
+    """teacher 身份 TestClient。携带 X-Test-Role: user 头，共享 tmp_path store。"""
+    orig_auth = _install_auth_override()
+    orig_svc = _install_store_override(tmp_path)
     try:
-        yield TestClient(app)
+        yield TestClient(app, headers=_DEFAULT_TEACHER_HEADERS)
     finally:
-        if orig_auth is not None:
-            app.dependency_overrides[require_auth] = orig_auth
-        else:
-            app.dependency_overrides.pop(require_auth, None)
-        if orig_svc is not None:
-            app.dependency_overrides[get_teaching_service] = orig_svc
-        else:
-            app.dependency_overrides.pop(get_teaching_service, None)
+        _uninstall_auth_override(orig_auth)
+        _uninstall_store_override(orig_svc)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
