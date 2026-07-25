@@ -8,12 +8,31 @@
 ### 1.1 Base URL
 
 ```
-/api/teaching
+/api/v1/teaching
 ```
 
-### 1.2 认证
+与项目现有学习 API（`/api/v1/...`）保持一致的版本前缀。
 
-所有请求必须携带当前登录用户的 session token（与现有认证体系一致）。后端从 token 解析 `user_id` 和角色。本契约不修改认证行为。
+### 1.2 认证与角色模型
+
+所有请求必须携带当前登录用户的 session token（与现有认证体系一致）。本契约不修改认证行为。
+
+**全局角色（现有认证体系，不可变）：**
+
+| 全局角色 | 含义 |
+| --- | --- |
+| `admin` | 平台管理员，可创建机构、管理全局配置 |
+| `user` | 普通用户，具体权限由机构成员关系决定 |
+
+**机构角色（本契约新增，由 InstitutionMembership 定义）：**
+
+| 机构角色 | 含义 |
+| --- | --- |
+| `institution_admin` | 机构管理员，管理本机构成员、班级与教师 |
+| `teacher` | 教师，管理自己班级的文章、课堂与抽背 |
+| `student` | 学生，查看自己的文章与复习任务 |
+
+一个 `user` 可在不同机构拥有不同角色。教师/学生身份**仅**由机构成员关系决定，不改变全局 `admin` / `user` 角色。
 
 ### 1.3 分页
 
@@ -95,23 +114,52 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 | `retry_first` | 需重背优先 |
 | `random` | 随机抽取 |
 
+### 1.12 机构角色枚举
+
+| 枚举值 | 含义 |
+| --- | --- |
+| `institution_admin` | 机构管理员 |
+| `teacher` | 教师 |
+| `student` | 学生 |
+
 ---
 
 ## 2. 数据模型 JSON 字段
 
 ### 2.1 机构（Institution）
 
+机构不再内嵌 `admin_user_ids`。机构成员与角色统一由 `InstitutionMembership`（§2.2）管理。
+
 ```json
 {
   "id": "uuid",
   "name": "阳光英语培训中心",
-  "admin_user_ids": ["uuid", "uuid"],
   "created_at": "2026-07-01T00:00:00Z",
   "updated_at": "2026-07-20T10:00:00Z"
 }
 ```
 
-### 2.2 班级（Class）
+### 2.2 机构成员关系（InstitutionMembership）
+
+将全局用户绑定到机构的角色。一个用户可在多个机构拥有不同角色。
+
+```json
+{
+  "id": "uuid",
+  "institution_id": "uuid",
+  "user_id": "uuid",
+  "institution_role": "teacher",
+  "created_at": "2026-07-01T00:00:00Z"
+}
+```
+
+**规则：**
+- 班级的 `teacher_user_id` 必须对应一条 `institution_role = "teacher"` 的成员关系。
+- 班级的 `student_user_ids` 中每个 user 必须对应一条 `institution_role = "student"` 的成员关系。
+- 成员关系创建时校验 `user_id` 不得跨机构重复（同一 user 在同一机构只能有一条成员关系）。
+- `institution_role` 只能为 `institution_admin | teacher | student`。
+
+### 2.3 班级（Class）
 
 ```json
 {
@@ -127,7 +175,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-### 2.3 文章单元（Article）
+**注意：** `student_user_ids` 仅在 `institution_admin` 和 `teacher` 角色的响应中返回。学生通过 `GET /classes/{class_id}/me` 获取自己的班级最小信息，不暴露其他学生数据（详见 §3.2.1）。
+
+### 2.4 文章单元（Article）
 
 ```json
 {
@@ -147,7 +197,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 `status` 枚举：`draft | confirmed`。只有 `confirmed` 的文章才能启动课堂。
 
-### 2.4 文章片段（ArticleSegment）
+### 2.5 文章片段（ArticleSegment）
 
 ```json
 {
@@ -165,7 +215,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-### 2.5 课堂（Lesson）
+### 2.6 课堂（Lesson）
 
 ```json
 {
@@ -183,7 +233,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-### 2.6 抽背证据（RecitationEvidence）
+### 2.7 抽背证据（RecitationEvidence）
 
 ```json
 {
@@ -198,7 +248,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-### 2.7 复习项目（ReviewItem）
+### 2.8 复习项目（ReviewItem）
 
 ```json
 {
@@ -216,7 +266,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-### 2.8 课堂学生检查状态（内嵌，非独立实体）
+### 2.9 课堂学生检查状态（内嵌，非独立实体）
 
 ```json
 {
@@ -229,9 +279,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-用于 `GET /api/teaching/lessons/{lesson_id}/status` 响应中汇总每位学生的当前检查进度。
+用于 `GET /api/v1/teaching/lessons/{lesson_id}/status` 响应中汇总每位学生的当前检查进度。此端点仅 `teacher` 可访问，学生不可见其他学生的检查状态。
 
-### 2.9 课后简报（LessonBrief，只读聚合）
+### 2.10 课后简报（LessonBrief，只读聚合）
 
 ```json
 {
@@ -269,15 +319,56 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
+### 2.11 班级最小信息（ClassMinimal，学生视角）
+
+```json
+{
+  "id": "uuid",
+  "institution_id": "uuid",
+  "name": "初二英语A班",
+  "grade_label": "八年级",
+  "teacher_name": "王老师",
+  "my_role": "student",
+  "created_at": "2026-07-10T00:00:00Z"
+}
+```
+
+用于 `GET /api/v1/teaching/classes/{class_id}/me`（学生端点）。不包含 `student_user_ids`、`teacher_user_id` 或其他学生信息。
+
 ---
 
 ## 3. API 路径与请求/响应
 
-### 3.1 机构
+### 3.0 机构 Bootstrap（平台管理员专属）
 
-#### GET `/api/teaching/institutions/{institution_id}`
+#### POST `/api/v1/teaching/institutions`
 
-**角色**：`admin`
+**角色**：`platform_admin`（全局 `admin`，非机构角色）
+
+创建第一家机构并自动将创建者设为该机构的 `institution_admin`。这是 MVP 中创建机构的唯一入口。
+
+```json
+// 请求
+{
+  "name": "阳光英语培训中心"
+}
+
+// 响应 201
+{
+  "id": "uuid",
+  "name": "阳光英语培训中心",
+  "created_at": "2026-07-26T00:00:00Z",
+  "updated_at": "2026-07-26T00:00:00Z"
+}
+```
+
+---
+
+### 3.1 机构与成员管理
+
+#### GET `/api/v1/teaching/institutions/{institution_id}`
+
+**角色**：`institution_admin | teacher | student`（限本机构成员）
 
 获取机构信息。
 
@@ -286,15 +377,14 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 {
   "id": "uuid",
   "name": "阳光英语培训中心",
-  "admin_user_ids": ["uuid"],
   "created_at": "2026-07-01T00:00:00Z",
   "updated_at": "2026-07-20T10:00:00Z"
 }
 ```
 
-#### PUT `/api/teaching/institutions/{institution_id}`
+#### PUT `/api/v1/teaching/institutions/{institution_id}`
 
-**角色**：`admin`
+**角色**：`institution_admin`
 
 更新机构名称。
 
@@ -308,9 +398,92 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 {
   "id": "uuid",
   "name": "阳光英语培训中心（旗舰校）",
-  "admin_user_ids": ["uuid"],
   "created_at": "2026-07-01T00:00:00Z",
   "updated_at": "2026-07-26T00:00:00Z"
+}
+```
+
+#### POST `/api/v1/teaching/institutions/{institution_id}/members`
+
+**角色**：`institution_admin`
+
+向机构添加成员。
+
+```json
+// 请求
+{
+  "user_id": "uuid",
+  "institution_role": "teacher"
+}
+
+// 响应 201
+{
+  "id": "uuid",
+  "institution_id": "uuid",
+  "user_id": "uuid",
+  "institution_role": "teacher",
+  "created_at": "2026-07-26T00:00:00Z"
+}
+
+// 错误 409 — 同一用户已在该机构有成员关系
+{
+  "error": "MEMBERSHIP_ALREADY_EXISTS",
+  "message": "该用户已是本机构成员（角色: student）"
+}
+
+// 错误 403 — user_id 不属于当前机构所属租户范围
+{
+  "error": "USER_NOT_IN_SCOPE",
+  "message": "该用户无法加入此机构"
+}
+```
+
+#### DELETE `/api/v1/teaching/institutions/{institution_id}/members/{user_id}`
+
+**角色**：`institution_admin`
+
+移除机构成员。若该成员是某班级的唯一老师，拒绝删除（409）。
+
+```json
+// 响应 204 (no content)
+
+// 错误 409
+{
+  "error": "MEMBER_IS_SOLE_TEACHER",
+  "message": "该教师是班级「初二英语A班」的唯一任课老师，请先转移或解散班级"
+}
+```
+
+#### GET `/api/v1/teaching/institutions/{institution_id}/members?page=1&page_size=50&institution_role=teacher`
+
+**角色**：`institution_admin | teacher`
+
+查询机构成员列表。`teacher` 角色只能查看同机构成员的基本信息（`user_id`、`name`、`institution_role`）。
+
+```json
+// 响应 200
+{
+  "items": [
+    {
+      "id": "uuid",
+      "institution_id": "uuid",
+      "user_id": "uuid",
+      "user_name": "王老师",
+      "institution_role": "teacher",
+      "created_at": "2026-07-01T00:00:00Z"
+    },
+    {
+      "id": "uuid",
+      "institution_id": "uuid",
+      "user_id": "uuid",
+      "user_name": "张三",
+      "institution_role": "student",
+      "created_at": "2026-07-01T00:00:00Z"
+    }
+  ],
+  "total": 2,
+  "page": 1,
+  "page_size": 50
 }
 ```
 
@@ -318,16 +491,27 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.2 班级
 
-#### POST `/api/teaching/institutions/{institution_id}/classes`
+#### POST `/api/v1/teaching/institutions/{institution_id}/classes`
 
-**角色**：`admin | teacher`
+**角色**：`institution_admin | teacher`
+
+创建班级。`teacher_user_id` 的确定规则：
+
+- **`institution_admin`**：可在请求体中指定 `teacher_user_id`，该 user 必须是本机构 `institution_role = "teacher"` 的成员。跨机构 user_id 返回 403。
+- **`teacher`**：`teacher_user_id` 由当前登录 session 确定，客户端不可传递。若请求体中包含 `teacher_user_id` 且与当前用户不一致，返回 403。
 
 ```json
-// 请求
+// 请求（institution_admin）
 {
   "name": "初二英语A班",
   "grade_label": "八年级",
   "teacher_user_id": "uuid"
+}
+
+// 请求（teacher — teacher_user_id 不可传）
+{
+  "name": "初二英语A班",
+  "grade_label": "八年级"
 }
 
 // 响应 201
@@ -342,13 +526,25 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
   "created_at": "2026-07-26T00:00:00Z",
   "updated_at": "2026-07-26T00:00:00Z"
 }
+
+// 错误 403 — teacher 试图为其他老师创建班级
+{
+  "error": "TEACHER_MISMATCH",
+  "message": "教师只能为自己创建班级"
+}
+
+// 错误 403 — teacher_user_id 不是本机构 teacher 角色成员
+{
+  "error": "NOT_INSTITUTION_TEACHER",
+  "message": "指定用户不是本机构的教师成员"
+}
 ```
 
-#### GET `/api/teaching/institutions/{institution_id}/classes?page=1&page_size=20`
+#### GET `/api/v1/teaching/institutions/{institution_id}/classes?page=1&page_size=20`
 
-**角色**：`admin | teacher`
+**角色**：`institution_admin | teacher`
 
-- `admin`：返回机构下所有班级。
+- `institution_admin`：返回机构下所有班级。
 - `teacher`：只返回自己任教的班级。
 
 ```json
@@ -373,11 +569,11 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/classes/{class_id}`
+#### GET `/api/v1/teaching/classes/{class_id}`
 
-**角色**：`admin | teacher | student`（学生仅限本人所在班级）
+**角色**：`institution_admin | teacher`（仅限本机构班级）
 
-返回班级详情，含学生列表。
+返回班级详情，含完整学生列表。
 
 ```json
 // 响应 200
@@ -394,9 +590,30 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### PUT `/api/teaching/classes/{class_id}`
+**注意：** 学生不能调用此端点。学生获取自己班级信息使用 `GET /classes/{class_id}/me`（见 §3.2.1）。
 
-**角色**：`admin | teacher`
+#### GET `/api/v1/teaching/classes/{class_id}/me`
+
+**角色**：`student`（仅限本人所在班级）
+
+返回学生视角的班级最小信息，不包含其他学生的 ID、姓名、抽背状态或复习状态。
+
+```json
+// 响应 200
+{
+  "id": "uuid",
+  "institution_id": "uuid",
+  "name": "初二英语A班",
+  "grade_label": "八年级",
+  "teacher_name": "王老师",
+  "my_role": "student",
+  "created_at": "2026-07-10T00:00:00Z"
+}
+```
+
+#### PUT `/api/v1/teaching/classes/{class_id}`
+
+**角色**：`institution_admin | teacher`（teacher 仅限自己班级）
 
 更新班级名称或年级标签。
 
@@ -411,11 +628,11 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 { /* 更新后的 class 对象 */ }
 ```
 
-#### POST `/api/teaching/classes/{class_id}/students`
+#### POST `/api/v1/teaching/classes/{class_id}/students`
 
-**角色**：`admin | teacher`
+**角色**：`institution_admin | teacher`（teacher 仅限自己班级）
 
-添加学生（单次一个，`student_user_ids` 长度 ≤ `max_students` 时允许）。
+添加学生。被添加的 user 必须已是本机构 `institution_role = "student"` 的成员。跨机构 user_id 返回 403。`student_user_ids` 长度 ≤ `max_students` 时允许。
 
 ```json
 // 请求
@@ -431,11 +648,17 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
   "error": "CLASS_FULL",
   "message": "班级已达最大人数 8 人"
 }
+
+// 错误 403
+{
+  "error": "NOT_INSTITUTION_STUDENT",
+  "message": "指定用户不是本机构的学生成员"
+}
 ```
 
-#### DELETE `/api/teaching/classes/{class_id}/students/{user_id}`
+#### DELETE `/api/v1/teaching/classes/{class_id}/students/{user_id}`
 
-**角色**：`admin | teacher`
+**角色**：`institution_admin | teacher`（teacher 仅限自己班级）
 
 移除学生。
 
@@ -448,9 +671,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.3 文章单元
 
-#### POST `/api/teaching/classes/{class_id}/articles`
+#### POST `/api/v1/teaching/classes/{class_id}/articles`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己班级）
 
 创建文章单元，初始 `status = "draft"`。
 
@@ -479,9 +702,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/classes/{class_id}/articles?page=1&page_size=20&status=draft`
+#### GET `/api/v1/teaching/classes/{class_id}/articles?page=1&page_size=20&status=draft`
 
-**角色**：`teacher | student`（学生只读 `status = confirmed`）
+**角色**：`teacher | student`（学生只读 `status = confirmed`，且仅限本人所在班级）
 
 列表不返回 `body` 全文，只返回摘要（前 120 字符）。
 
@@ -506,7 +729,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/articles/{article_id}`
+#### GET `/api/v1/teaching/articles/{article_id}`
 
 **角色**：`teacher | student`（学生仅限 `status = confirmed` 且为本班文章）
 
@@ -549,9 +772,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### PUT `/api/teaching/articles/{article_id}`
+#### PUT `/api/v1/teaching/articles/{article_id}`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己班级的文章）
 
 编辑文章正文、确认教学重点或更新 `status`。
 
@@ -574,9 +797,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.4 文章片段
 
-#### PUT `/api/teaching/articles/{article_id}/segments`
+#### PUT `/api/v1/teaching/articles/{article_id}/segments`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己班级的文章）
 
 批量替换全部片段。请求体为 segments 数组，覆盖该文章所有现有片段。
 
@@ -616,9 +839,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.5 课堂
 
-#### POST `/api/teaching/articles/{article_id}/lessons`
+#### POST `/api/v1/teaching/articles/{article_id}/lessons`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己班级的文章）
 
 为一篇已确认的文章启动课堂。
 
@@ -646,7 +869,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/lessons/{lesson_id}`
+#### GET `/api/v1/teaching/lessons/{lesson_id}`
 
 **角色**：`teacher | student`（学生仅限本人所在班级的课堂）
 
@@ -655,9 +878,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 { /* lesson 对象，同上 */ }
 ```
 
-#### PUT `/api/teaching/lessons/{lesson_id}`
+#### PUT `/api/v1/teaching/lessons/{lesson_id}`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己课堂）
 
 结束课堂。
 
@@ -678,7 +901,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 课堂结束时，后端根据全部抽背证据异步（或同步）生成复习项目。
 
-#### GET `/api/teaching/classes/{class_id}/lessons?page=1&page_size=20`
+#### GET `/api/v1/teaching/classes/{class_id}/lessons?page=1&page_size=20`
 
 **角色**：`teacher | student`
 
@@ -707,11 +930,11 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/lessons/{lesson_id}/status`
+#### GET `/api/v1/teaching/lessons/{lesson_id}/status`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己课堂）
 
-返回课堂中每位学生的检查状态快照，用于本课控制台展示。
+返回课堂中每位学生的检查状态快照，用于本课控制台展示。学生不可访问此端点。
 
 ```json
 // 响应 200
@@ -752,11 +975,11 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.6 抽背证据
 
-#### POST `/api/teaching/lessons/{lesson_id}/evidences`
+#### POST `/api/v1/teaching/lessons/{lesson_id}/evidences`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己课堂）
 
-记录一次当面抽背结果。
+记录一次当面抽背结果。`student_user_id` 必须是本班已注册学生。
 
 ```json
 // 请求
@@ -784,8 +1007,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 - `result` 必须是四个枚举值之一。
 - `teacher_note` 最大 500 字符，可选（可为 `null`）。
 - 同一课堂中，同一学生对同一片段已有一条证据时，新记录覆盖旧记录（幂等）。
+- `student_user_id` 必须属于该课堂对应班级的学生列表。
 
-#### GET `/api/teaching/lessons/{lesson_id}/evidences?page=1&page_size=50&student_user_id=uuid`
+#### GET `/api/v1/teaching/lessons/{lesson_id}/evidences?page=1&page_size=50&student_user_id=uuid`
 
 **角色**：`teacher | student`
 - `teacher`：可查看课堂全部证据。
@@ -815,7 +1039,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/evidences/{evidence_id}`
+#### GET `/api/v1/teaching/evidences/{evidence_id}`
 
 **角色**：`teacher | student`（学生仅限本人证据）
 
@@ -825,7 +1049,7 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.7 复习项目
 
-#### GET `/api/teaching/students/me/reviews?status=pending&page=1&page_size=20`
+#### GET `/api/v1/teaching/students/me/reviews?status=pending&page=1&page_size=20`
 
 **角色**：`student`
 
@@ -858,15 +1082,15 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 }
 ```
 
-#### GET `/api/teaching/classes/{class_id}/reviews?page=1&page_size=20`
+#### GET `/api/v1/teaching/classes/{class_id}/reviews?page=1&page_size=20`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己班级）
 
 班级全部复习项目汇总（不强制按学生筛选，但前端可按 `student_user_id` 分组展示）。
 
-#### PUT `/api/teaching/reviews/{review_id}`
+#### PUT `/api/v1/teaching/reviews/{review_id}`
 
-**角色**：`student`
+**角色**：`student`（仅限本人的复习项目）
 
 提交复习完成状态。
 
@@ -891,9 +1115,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.8 课后简报
 
-#### GET `/api/teaching/lessons/{lesson_id}/brief`
+#### GET `/api/v1/teaching/lessons/{lesson_id}/brief`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己课堂）
 
 本期课堂的汇总简报，包含全班抽背统计、问题段落、每生概况和家长简报草稿。
 
@@ -938,9 +1162,9 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ### 3.9 抽背建议
 
-#### GET `/api/teaching/lessons/{lesson_id}/suggestions?strategy=unchecked_first`
+#### GET `/api/v1/teaching/lessons/{lesson_id}/suggestions?strategy=unchecked_first`
 
-**角色**：`teacher`
+**角色**：`teacher`（仅限自己课堂）
 
 返回建议的下一个抽背目标（学生 + 片段）。
 
@@ -970,27 +1194,46 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 ## 4. 权限矩阵
 
-| 操作 | admin | teacher | student |
-| --- | --- | --- | --- |
-| 查看/编辑机构 | 是 | 否 | 否 |
-| 创建班级 | 是（任意老师） | 是（自己任教） | 否 |
-| 编辑班级 | 是 | 是（自己班级） | 否 |
-| 添加/移除学生 | 是 | 是（自己班级） | 否 |
-| 创建/编辑文章 | 否 | 是（自己班级） | 否 |
-| 查看文章 | 否 | 是（自己班级） | 是（本班已确认） |
-| 编辑文章片段 | 否 | 是 | 否 |
-| 查看文章片段 | 否 | 是 | 是（本班已确认） |
-| 启动/结束课堂 | 否 | 是 | 否 |
-| 记录抽背证据 | 否 | 是（自己课堂） | 否 |
-| 查看抽背证据 | 否（仅统计数） | 是（自己课堂全部） | 是（仅本人） |
-| 查看/提交复习项目 | 否 | 是（班级汇总） | 是（仅本人） |
-| 查看课后简报 | 否（仅完成率指标） | 是（自己班级） | 否 |
-| 查看班级汇总指标 | 是（不含正文/备注） | 是 | 否 |
+### 4.1 角色对照
 
-**通用隔离规则：**
+| 本文角色名 | 来源 | 说明 |
+| --- | --- | --- |
+| `platform_admin` | 全局 `admin` | 平台管理员，可创建机构 |
+| `institution_admin` | InstitutionMembership | 机构管理员 |
+| `teacher` | InstitutionMembership | 教师 |
+| `student` | InstitutionMembership | 学生 |
+
+### 4.2 操作权限表
+
+| 操作 | platform_admin | institution_admin | teacher | student |
+| --- | --- | --- | --- | --- |
+| 创建机构 | 是 | 否 | 否 | 否 |
+| 查看/编辑机构信息 | 否 | 是（本机构） | 是（本机构，只读） | 是（本机构，只读） |
+| 管理机构成员（添加/移除/列表） | 否 | 是（本机构） | 是（只读列表） | 否 |
+| 创建班级 | 否 | 是（可指定老师） | 是（仅自己任教） | 否 |
+| 编辑班级 | 否 | 是（本机构） | 是（自己班级） | 否 |
+| 查看班级详情（含学生列表） | 否 | 是（本机构） | 是（自己班级） | 否 |
+| 查看班级最小信息 | 否 | 是（本机构） | 是（自己班级） | 是（仅本人班级） |
+| 添加/移除学生 | 否 | 是（本机构） | 是（自己班级） | 否 |
+| 创建/编辑文章 | 否 | 否 | 是（自己班级） | 否 |
+| 查看文章 | 否 | 否 | 是（自己班级） | 是（本班已确认） |
+| 编辑文章片段 | 否 | 否 | 是（自己班级） | 否 |
+| 查看文章片段 | 否 | 否 | 是（自己班级） | 是（本班已确认） |
+| 启动/结束课堂 | 否 | 否 | 是（自己班级） | 否 |
+| 查看课堂状态（学生检查进度） | 否 | 否 | 是（自己课堂） | 否 |
+| 记录抽背证据 | 否 | 否 | 是（自己课堂） | 否 |
+| 查看抽背证据 | 否 | 否（仅统计数） | 是（自己课堂全部） | 是（仅本人） |
+| 查看/提交复习项目 | 否 | 否 | 是（班级汇总） | 是（仅本人） |
+| 查看课后简报 | 否 | 否（仅完成率指标） | 是（自己班级） | 否 |
+| 查看班级汇总指标 | 否 | 是（不含正文/备注） | 是（自己班级） | 否 |
+
+### 4.3 通用隔离规则
+
 - 所有数据按 `institution_id` 隔离。跨机构访问一律返回 403。
-- 学生永远无法读取其他学生的抽背证据或复习状态。
-- 管理员读取班级/课堂汇总时，不返回 `body`、`teacher_note` 字段。
+- 学生永远无法读取其他学生的 `student_user_id`、姓名、抽背证据或复习状态。
+- `institution_admin` 读取班级/课堂汇总时，不返回 `body`、`teacher_note` 字段。
+- `teacher_user_id` 必须对应本机构 `institution_role = "teacher"` 的成员。
+- 班级添加学生时，`user_id` 必须对应本机构 `institution_role = "student"` 的成员。
 
 ---
 
@@ -1002,10 +1245,17 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 | 401 | `UNAUTHORIZED` | 未登录或 token 无效 |
 | 403 | `FORBIDDEN` | 角色无权限或跨机构访问 |
 | 403 | `NOT_CLASS_MEMBER` | 学生不在该班级 |
+| 403 | `TEACHER_MISMATCH` | 教师试图为其他教师创建班级 |
+| 403 | `NOT_INSTITUTION_TEACHER` | 指定 user 不是本机构教师角色成员 |
+| 403 | `NOT_INSTITUTION_STUDENT` | 指定 user 不是本机构学生角色成员 |
+| 403 | `USER_NOT_IN_SCOPE` | user 无法加入此机构 |
+| 403 | `CROSS_INSTITUTION_USER` | 跨机构 user_id 被拒绝 |
 | 404 | `NOT_FOUND` | 实体不存在 |
 | 409 | `CLASS_FULL` | 班级已达最大人数 |
 | 409 | `ARTICLE_NOT_CONFIRMED` | 文章未确认，不能启动课堂 |
 | 409 | `LESSON_ALREADY_ACTIVE` | 该文章已有进行中的课堂 |
+| 409 | `MEMBERSHIP_ALREADY_EXISTS` | 该用户已是本机构成员 |
+| 409 | `MEMBER_IS_SOLE_TEACHER` | 该教师是某班级唯一任课老师，无法移除 |
 | 422 | `INVALID_STATUS_TRANSITION` | 状态流转非法（如已完成课堂记录新证据） |
 
 错误响应体：
@@ -1023,10 +1273,50 @@ API 只传输枚举值。前端在展示层做 `fluent → "熟练"` 等映射�
 
 以下样例供前端独立开发使用。字段名和结构与真实 API 完全一致。
 
-### 6.1 班级列表（Teacher）
+### 6.1 机构成员列表（institution_admin）
 
 ```
-GET /api/teaching/institutions/uuid-001/classes
+GET /api/v1/teaching/institutions/uuid-001/members
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "mem-001-0001-0000",
+      "institution_id": "uuid-001",
+      "user_id": "t001",
+      "user_name": "王老师",
+      "institution_role": "teacher",
+      "created_at": "2026-07-01T00:00:00Z"
+    },
+    {
+      "id": "mem-002-0001-0000",
+      "institution_id": "uuid-001",
+      "user_id": "a001",
+      "user_name": "李校长",
+      "institution_role": "institution_admin",
+      "created_at": "2026-07-01T00:00:00Z"
+    },
+    {
+      "id": "mem-003-0001-0000",
+      "institution_id": "uuid-001",
+      "user_id": "s001",
+      "user_name": "张三",
+      "institution_role": "student",
+      "created_at": "2026-07-10T00:00:00Z"
+    }
+  ],
+  "total": 3,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+### 6.2 班级列表（Teacher 视角，含 student_user_ids）
+
+```
+GET /api/v1/teaching/institutions/uuid-001/classes
 ```
 
 ```json
@@ -1061,10 +1351,28 @@ GET /api/teaching/institutions/uuid-001/classes
 }
 ```
 
-### 6.2 课堂控制台状态
+### 6.3 班级最小信息（Student 视角）
 
 ```
-GET /api/teaching/lessons/l001-0001-0001-0000/status
+GET /api/v1/teaching/classes/c001-0001-0001-0000/me
+```
+
+```json
+{
+  "id": "c001-0001-0001-0000",
+  "institution_id": "uuid-001",
+  "name": "初二英语A班",
+  "grade_label": "八年级",
+  "teacher_name": "王老师",
+  "my_role": "student",
+  "created_at": "2026-07-10T00:00:00Z"
+}
+```
+
+### 6.4 课堂控制台状态（Teacher 专属）
+
+```
+GET /api/v1/teaching/lessons/l001-0001-0001-0000/status
 ```
 
 ```json
@@ -1125,10 +1433,10 @@ GET /api/teaching/lessons/l001-0001-0001-0000/status
 }
 ```
 
-### 6.3 抽背建议
+### 6.5 抽背建议
 
 ```
-GET /api/teaching/lessons/l001-0001-0001-0000/suggestions?strategy=unchecked_first
+GET /api/v1/teaching/lessons/l001-0001-0001-0000/suggestions?strategy=unchecked_first
 ```
 
 ```json
@@ -1156,10 +1464,10 @@ GET /api/teaching/lessons/l001-0001-0001-0000/suggestions?strategy=unchecked_fir
 }
 ```
 
-### 6.4 记录抽背结果
+### 6.6 记录抽背结果
 
 ```
-POST /api/teaching/lessons/l001-0001-0001-0000/evidences
+POST /api/v1/teaching/lessons/l001-0001-0001-0000/evidences
 ```
 
 ```json
@@ -1184,10 +1492,10 @@ POST /api/teaching/lessons/l001-0001-0001-0000/evidences
 }
 ```
 
-### 6.5 学生待复习列表
+### 6.7 学生待复习列表
 
 ```
-GET /api/teaching/students/me/reviews?status=pending
+GET /api/v1/teaching/students/me/reviews?status=pending
 ```
 
 ```json
@@ -1232,10 +1540,10 @@ GET /api/teaching/students/me/reviews?status=pending
 }
 ```
 
-### 6.6 课后简报
+### 6.8 课后简报
 
 ```
-GET /api/teaching/lessons/l001-0001-0001-0000/brief
+GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 ```
 
 ```json
@@ -1299,31 +1607,45 @@ GET /api/teaching/lessons/l001-0001-0001-0000/brief
 
 | 方法 | 路径 | 角色 |
 | --- | --- | --- |
-| GET | `/api/teaching/institutions/{inst_id}` | admin |
-| PUT | `/api/teaching/institutions/{inst_id}` | admin |
-| POST | `/api/teaching/institutions/{inst_id}/classes` | admin, teacher |
-| GET | `/api/teaching/institutions/{inst_id}/classes` | admin, teacher |
-| GET | `/api/teaching/classes/{class_id}` | admin, teacher, student |
-| PUT | `/api/teaching/classes/{class_id}` | admin, teacher |
-| POST | `/api/teaching/classes/{class_id}/students` | admin, teacher |
-| DELETE | `/api/teaching/classes/{class_id}/students/{user_id}` | admin, teacher |
-| POST | `/api/teaching/classes/{class_id}/articles` | teacher |
-| GET | `/api/teaching/classes/{class_id}/articles` | teacher, student |
-| GET | `/api/teaching/articles/{article_id}` | teacher, student |
-| PUT | `/api/teaching/articles/{article_id}` | teacher |
-| PUT | `/api/teaching/articles/{article_id}/segments` | teacher |
-| POST | `/api/teaching/articles/{article_id}/lessons` | teacher |
-| GET | `/api/teaching/lessons/{lesson_id}` | teacher, student |
-| PUT | `/api/teaching/lessons/{lesson_id}` | teacher |
-| GET | `/api/teaching/classes/{class_id}/lessons` | teacher, student |
-| GET | `/api/teaching/lessons/{lesson_id}/status` | teacher |
-| POST | `/api/teaching/lessons/{lesson_id}/evidences` | teacher |
-| GET | `/api/teaching/lessons/{lesson_id}/evidences` | teacher, student |
-| GET | `/api/teaching/evidences/{evidence_id}` | teacher, student |
-| GET | `/api/teaching/students/me/reviews` | student |
-| GET | `/api/teaching/classes/{class_id}/reviews` | teacher |
-| PUT | `/api/teaching/reviews/{review_id}` | student |
-| GET | `/api/teaching/lessons/{lesson_id}/brief` | teacher |
-| GET | `/api/teaching/lessons/{lesson_id}/suggestions` | teacher |
+| POST | `/api/v1/teaching/institutions` | platform_admin |
+| GET | `/api/v1/teaching/institutions/{inst_id}` | institution_admin, teacher, student |
+| PUT | `/api/v1/teaching/institutions/{inst_id}` | institution_admin |
+| POST | `/api/v1/teaching/institutions/{inst_id}/members` | institution_admin |
+| DELETE | `/api/v1/teaching/institutions/{inst_id}/members/{user_id}` | institution_admin |
+| GET | `/api/v1/teaching/institutions/{inst_id}/members` | institution_admin, teacher |
+| POST | `/api/v1/teaching/institutions/{inst_id}/classes` | institution_admin, teacher |
+| GET | `/api/v1/teaching/institutions/{inst_id}/classes` | institution_admin, teacher |
+| GET | `/api/v1/teaching/classes/{class_id}` | institution_admin, teacher |
+| GET | `/api/v1/teaching/classes/{class_id}/me` | student |
+| PUT | `/api/v1/teaching/classes/{class_id}` | institution_admin, teacher |
+| POST | `/api/v1/teaching/classes/{class_id}/students` | institution_admin, teacher |
+| DELETE | `/api/v1/teaching/classes/{class_id}/students/{user_id}` | institution_admin, teacher |
+| POST | `/api/v1/teaching/classes/{class_id}/articles` | teacher |
+| GET | `/api/v1/teaching/classes/{class_id}/articles` | teacher, student |
+| GET | `/api/v1/teaching/articles/{article_id}` | teacher, student |
+| PUT | `/api/v1/teaching/articles/{article_id}` | teacher |
+| PUT | `/api/v1/teaching/articles/{article_id}/segments` | teacher |
+| POST | `/api/v1/teaching/articles/{article_id}/lessons` | teacher |
+| GET | `/api/v1/teaching/lessons/{lesson_id}` | teacher, student |
+| PUT | `/api/v1/teaching/lessons/{lesson_id}` | teacher |
+| GET | `/api/v1/teaching/classes/{class_id}/lessons` | teacher, student |
+| GET | `/api/v1/teaching/lessons/{lesson_id}/status` | teacher |
+| POST | `/api/v1/teaching/lessons/{lesson_id}/evidences` | teacher |
+| GET | `/api/v1/teaching/lessons/{lesson_id}/evidences` | teacher, student |
+| GET | `/api/v1/teaching/evidences/{evidence_id}` | teacher, student |
+| GET | `/api/v1/teaching/students/me/reviews` | student |
+| GET | `/api/v1/teaching/classes/{class_id}/reviews` | teacher |
+| PUT | `/api/v1/teaching/reviews/{review_id}` | student |
+| GET | `/api/v1/teaching/lessons/{lesson_id}/brief` | teacher |
+| GET | `/api/v1/teaching/lessons/{lesson_id}/suggestions` | teacher |
 
-共 25 个端点。
+共 31 个端点（新增：bootstrap 机构创建 + 3 个成员管理端点 + 班级 /me 端点；原 25 个）。
+
+---
+
+## 8. 修订记录
+
+| 日期 | 变更 |
+| --- | --- |
+| 2026-07-25 | 初版：7 实体、25 端点、4 角色权限 |
+| 2026-07-25 | 修订 1：路径升级到 `/api/v1/teaching`；新增 InstitutionMembership 实体与机构角色模型；修复班级详情学生隐私泄漏（新增 `/classes/{id}/me`）；修复班级创建越权（teacher_user_id 由 auth 确定）；新增 bootstrap 机构创建 API；新增机构成员管理 API；权限矩阵改为 4 角色 × platform_admin 隔离；新增 5 个错误码；端点总数 25 → 31 |
