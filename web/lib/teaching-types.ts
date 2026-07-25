@@ -41,8 +41,23 @@ export type ArticleStatus = "draft" | "confirmed";
 /** 复习项目状态 */
 export type ReviewStatus = "pending" | "completed" | "retry";
 
+/** 复习项目状态中文映射（学生端） */
+export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {
+  pending: "待完成",
+  completed: "已完成",
+  retry: "需重背",
+};
+
 /** 复习类型 */
 export type ReviewType = "cloze" | "recall" | "reorder" | "mixed";
+
+/** 复习类型中文映射（学生端） */
+export const REVIEW_TYPE_LABEL: Record<ReviewType, string> = {
+  cloze: "挖空填空",
+  recall: "无提示复述",
+  reorder: "句子排序",
+  mixed: "混合复习",
+};
 
 /** 抽背建议策略 */
 export type SuggestionStrategy =
@@ -96,6 +111,17 @@ export interface Class {
   max_students: number;
   created_at: string;
   updated_at: string;
+}
+
+/** 班级最小信息（学生视角，不暴露其他学生数据） */
+export interface ClassMinimal {
+  id: string;
+  institution_id: string;
+  name: string;
+  grade_label: string;
+  teacher_name: string;
+  my_role: "student";
+  created_at: string;
 }
 
 export interface Article {
