@@ -1086,3 +1086,57 @@ class TeachingService:
             if inst:
                 result.append(inst)
         return result
+
+    def get_user_teaching_context(self, user_id: str) -> dict[str, list[dict[str, Any]]]:
+        """返回当前用户可见的机构与班级摘要，不包含学生名单或文章内容。
+
+        这个接口专门给前端启动时发现上下文使用。所有班级都先按成员关系筛选，
+        再按机构角色决定可见范围；学生端的 student_count 固定为 0，避免通过
+        启动接口推断同班其他学生的信息。
+        """
+        memberships = self._store.get_user_institutions(user_id)
+        membership_rows: list[dict[str, Any]] = []
+        class_rows: dict[str, dict[str, Any]] = {}
+
+        for membership in memberships:
+            institution = self._store.load_institution(membership.institution_id)
+            if institution is None:
+                continue
+
+            role = membership.institution_role.value
+            membership_rows.append({
+                "institution_id": institution.id,
+                "institution_name": institution.name,
+                "institution_role": role,
+            })
+
+            if membership.institution_role == InstitutionRole.INSTITUTION_ADMIN:
+                classes = self._store.list_classes(institution.id)
+                expose_student_count = True
+            elif membership.institution_role == InstitutionRole.TEACHER:
+                classes = [
+                    cls for cls in self._store.list_classes_for_teacher(user_id)
+                    if cls.institution_id == institution.id
+                ]
+                expose_student_count = True
+            else:
+                classes = [
+                    cls for cls in self._store.get_classes_for_student(user_id)
+                    if cls.institution_id == institution.id
+                ]
+                expose_student_count = False
+
+            for cls in classes:
+                class_rows[cls.id] = {
+                    "id": cls.id,
+                    "institution_id": cls.institution_id,
+                    "name": cls.name,
+                    "grade_label": cls.grade_label,
+                    "my_role": role,
+                    "student_count": len(cls.student_user_ids) if expose_student_count else 0,
+                }
+
+        return {
+            "memberships": membership_rows,
+            "classes": list(class_rows.values()),
+        }

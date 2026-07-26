@@ -235,6 +235,35 @@ class TestProductionIntegration:
         members = resp.json()["items"]
         assert any(m["institution_role"] == "institution_admin" for m in members)
 
+    def test_current_user_context_lists_only_visible_classes(
+        self, client_admin, client_teacher
+    ):
+        ids = self._setup_admin_inst_class(client_admin)
+        self._post(client_admin, f"/classes/{ids['class_id']}/students", {
+            "user_id": _STUDENT1_ID,
+        })
+
+        admin_context = self._get(client_admin, "/me/context")
+        assert admin_context.status_code == 200, admin_context.text
+        admin_data = admin_context.json()
+        assert len(admin_data["memberships"]) == 1
+        assert admin_data["memberships"][0]["institution_role"] == "institution_admin"
+        assert [item["id"] for item in admin_data["classes"]] == [ids["class_id"]]
+        assert admin_data["classes"][0]["student_count"] == 1
+
+        teacher_context = self._get(client_teacher, "/me/context")
+        assert teacher_context.status_code == 200, teacher_context.text
+        teacher_data = teacher_context.json()
+        assert teacher_data["memberships"][0]["institution_role"] == "teacher"
+        assert [item["id"] for item in teacher_data["classes"]] == [ids["class_id"]]
+        assert teacher_data["classes"][0]["student_count"] == 1
+        assert "student_user_ids" not in teacher_data["classes"][0]
+
+    def test_current_user_context_is_empty_without_membership(self, client_teacher):
+        response = self._get(client_teacher, "/me/context")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"memberships": [], "classes": []}
+
     # ══════════════════════════════════════════════════════════════════════
     # Membership
     # ══════════════════════════════════════════════════════════════════════

@@ -1640,8 +1640,48 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 | PUT | `/api/v1/teaching/reviews/{review_id}` | student |
 | GET | `/api/v1/teaching/lessons/{lesson_id}/brief` | teacher |
 | GET | `/api/v1/teaching/lessons/{lesson_id}/suggestions` | teacher |
+| GET | `/api/v1/teaching/me/context` | teacher, student, institution_admin |
 
-共 31 个端点（新增：bootstrap 机构创建 + 3 个成员管理端点 + 班级 /me 端点；原 25 个）。
+共 32 个端点（新增：bootstrap 机构创建 + 3 个成员管理端点 + 班级 /me 端点 + 用户教学上下文端点；原 25 个）。
+
+---
+
+## 7.10 当前用户教学上下文
+
+### GET `/api/v1/teaching/me/context`
+
+**角色**：`institution_admin | teacher | student`（任意已认证用户）
+
+返回当前用户的完整教学上下文：成员关系 + 关联班级。用于教师端和学生端初始化。
+
+```json
+// 响应 200
+{
+  "memberships": [
+    {
+      "institution_id": "uuid",
+      "institution_name": "阳光英语培训中心",
+      "institution_role": "teacher"
+    }
+  ],
+  "classes": [
+    {
+      "id": "uuid",
+      "institution_id": "uuid",
+      "name": "初二英语A班",
+      "grade_label": "八年级",
+      "my_role": "teacher",
+      "student_count": 6
+    }
+  ]
+}
+```
+
+**规则：**
+- `teacher` 只返回自己任教的班级。
+- `student` 只返回自己加入的班级。
+- `institution_admin` 返回本机构全部班级，但仅含 `student_count`，不返回学生姓名、ID、文章正文、抽背记录或备注。
+- 无成员关系时返回 200 和空数组（`{"memberships": [], "classes": []}`）。
 
 ---
 
@@ -1651,3 +1691,4 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 | --- | --- |
 | 2026-07-25 | 初版：7 实体、25 端点、4 角色权限 |
 | 2026-07-25 | 修订 1：路径升级到 `/api/v1/teaching`；新增 InstitutionMembership 实体与机构角色模型；修复班级详情学生隐私泄漏（新增 `/classes/{id}/me`）；修复班级创建越权（teacher_user_id 由 auth 确定）；新增 bootstrap 机构创建 API；新增机构成员管理 API；权限矩阵改为 4 角色 × platform_admin 隔离；新增 5 个错误码；端点总数 25 → 31 |
+| 2026-07-26 | 修订 2：新增 `GET /me/context` 用户教学上下文接口；teacher/student/institution_admin 均可用；端点总数 31 → 32 |

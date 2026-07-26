@@ -156,6 +156,19 @@ async def create_institution(
         raise _handle_error(e) from e
 
 
+@router.get("/me/context")
+async def get_my_teaching_context(
+    svc: TeachingService = Depends(get_teaching_service),
+    _auth=Depends(require_auth),
+):
+    """返回当前用户的机构成员关系和可见班级摘要。"""
+    user = get_current_user()
+    try:
+        return svc.get_user_teaching_context(user.id)
+    except Exception as e:
+        raise _handle_error(e) from e
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # §3.1 机构与成员管理
 # ═════════════════════════════════════════════════════════════════════════════
