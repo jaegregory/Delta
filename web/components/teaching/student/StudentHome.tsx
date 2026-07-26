@@ -84,11 +84,19 @@ export default function StudentHome() {
   }, []);
 
   if (loading) {
-    return <p className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-[var(--muted-foreground)]">正在加载学习内容…</p>;
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <p className="text-sm text-[var(--muted-foreground)]">正在加载学习内容…</p>
+      </div>
+    );
   }
 
   if (error && articles.length === 0 && reviewItems.length === 0) {
-    return <p className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-[var(--muted-foreground)]">{error}</p>;
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <p className="text-sm text-[var(--muted-foreground)]">{error}</p>
+      </div>
+    );
   }
 
   return (
@@ -108,11 +116,11 @@ export default function StudentHome() {
           </p>
         ) : (
           <div className="space-y-3">
-          {articles.map((article) => (
-            <ArticleCard
-              key={article.id}
-              article={article}
-            />
+            {articles.map((article) => (
+              <ArticleCard
+                key={article.id}
+                article={article}
+              />
             ))}
           </div>
         )}
