@@ -24,7 +24,7 @@ import {
   RECITATION_RESULT_LABEL,
   SUGGESTION_STRATEGY_LABEL,
 } from "@/lib/teaching-types";
-import { mockGetSuggestions } from "@/lib/teaching-mock";
+import { fetchSuggestions } from "@/lib/teacher-teaching-api";
 
 interface Props {
   lessonId: string;
@@ -78,11 +78,16 @@ export function RecitationCheckPanel({
   // ── 加载建议 ──
   const loadSuggestions = useCallback(async () => {
     setLoadingSuggestions(true);
-    const data = await mockGetSuggestions(activeStrategy);
-    setSuggestions(data.suggestions);
-    setTotalRemaining(data.total_remaining);
-    setLoadingSuggestions(false);
-  }, [activeStrategy]);
+    try {
+      const data = await fetchSuggestions(lessonId, activeStrategy);
+      setSuggestions(data.suggestions);
+      setTotalRemaining(data.total_remaining);
+    } catch {
+      // 建议加载失败不影响手动操作
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  }, [lessonId, activeStrategy]);
 
   useEffect(() => {
     loadSuggestions();

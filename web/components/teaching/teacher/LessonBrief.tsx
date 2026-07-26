@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   FileText,
   Users,
-  TrendingUp,
   AlertCircle,
   CheckCircle2,
   Clock,
@@ -14,10 +13,11 @@ import {
   Loader2,
   BarChart3,
   Edit3,
+  RefreshCw,
 } from "lucide-react";
 import type { LessonBrief, RecitationResult } from "@/lib/teaching-types";
 import { RECITATION_RESULT_LABEL } from "@/lib/teaching-types";
-import { mockGetLessonBrief, mockGetLesson } from "@/lib/teaching-mock";
+import { fetchLessonBrief, fetchLesson } from "@/lib/teacher-teaching-api";
 
 interface Props {
   lessonId: string;
@@ -34,19 +34,31 @@ export function LessonBriefView({ lessonId }: Props) {
   const router = useRouter();
   const [brief, setBrief] = useState<LessonBrief | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState(false);
 
   useEffect(() => {
-    mockGetLessonBrief().then((data) => {
-      setBrief(data);
-      setLoading(false);
-    });
+    let cancelled = false;
+    fetchLessonBrief(lessonId)
+      .then((data) => {
+        if (!cancelled) setBrief(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError("加载课后简报失败，请刷新重试。");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [lessonId]);
 
   const handleBackToConsole = useCallback(async () => {
-    const lesson = await mockGetLesson();
-    if (lesson.status === "completed") {
-      // 课堂已结束，回控制台查看
+    try {
+      const lesson = await fetchLesson(lessonId);
+      if (lesson.status === "completed") {
+        router.push(`/teacher/console/${lessonId}`);
+      }
+    } catch {
       router.push(`/teacher/console/${lessonId}`);
     }
   }, [lessonId, router]);
@@ -56,6 +68,22 @@ export function LessonBriefView({ lessonId }: Props) {
       <div className="flex items-center justify-center h-full">
         <Loader2 className="w-8 h-8 animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-[var(--muted-foreground)]">加载课后简报…</span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-4">
+        <AlertCircle className="w-10 h-10 text-[var(--destructive)]" />
+        <p className="text-sm text-[var(--muted-foreground)]">{error}</p>
+        <button
+          onClick={() => window.location.reload()}
+          className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--muted)] transition-colors"
+        >
+          <RefreshCw className="w-4 h-4" />
+          刷新页面
+        </button>
       </div>
     );
   }

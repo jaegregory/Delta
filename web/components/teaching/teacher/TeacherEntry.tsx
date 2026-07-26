@@ -15,8 +15,12 @@ import {
   BookMarked,
   RefreshCw,
 } from "lucide-react";
-import type { TeacherDashboard } from "@/lib/teaching-types";
-import { mockGetTeacherDashboard } from "@/lib/teaching-mock";
+import type { TeacherDashboard, TeacherArticleEntry, TeacherLessonEntry } from "@/lib/teaching-types";
+import {
+  fetchTeacherContext,
+  fetchArticlesForClass,
+  fetchLessonsForClass,
+} from "@/lib/teacher-teaching-api";
 
 export function TeacherEntry() {
   const router = useRouter();
@@ -28,8 +32,66 @@ export function TeacherEntry() {
     setLoading(true);
     setError(null);
     try {
-      const data = await mockGetTeacherDashboard();
-      setDashboard(data);
+      const ctx = await fetchTeacherContext();
+
+      // 为每个班级并行拉取文章和课堂列表
+      const classEntries = await Promise.all(
+        ctx.classes.map(async (c) => {
+          const [articles, lessons] = await Promise.all([
+            fetchArticlesForClass(c.id).catch(() => []),
+            fetchLessonsForClass(c.id).catch(() => []),
+          ]);
+
+          const activeLesson = lessons.find((l) => l.status === "in_progress");
+          const completedLessons = lessons.filter((l) => l.status === "completed");
+          const lastCompleted = completedLessons.length > 0
+            ? completedLessons[completedLessons.length - 1]
+            : null;
+
+          const recentArticles: TeacherArticleEntry[] = articles.map((a) => ({
+            id: a.id,
+            title: a.title,
+            lessonDate: a.lesson_date,
+            status: a.status,
+          }));
+
+          const activeLessonEntry: TeacherLessonEntry | null = activeLesson
+            ? {
+                lessonId: activeLesson.id,
+                articleTitle: activeLesson.article_title,
+                lessonDate: activeLesson.lesson_date,
+              }
+            : null;
+
+          const lastCompletedEntry: TeacherLessonEntry | null = lastCompleted
+            ? {
+                lessonId: lastCompleted.id,
+                articleTitle: lastCompleted.article_title,
+                lessonDate: lastCompleted.lesson_date,
+              }
+            : null;
+
+          return {
+            classId: c.id,
+            className: c.name,
+            gradeLabel: c.grade_label,
+            studentCount: c.student_count,
+            recentArticles,
+            activeLesson: activeLessonEntry,
+            lastCompletedLesson: lastCompletedEntry,
+          };
+        }),
+      );
+
+      // 从 membership 推断教师姓名（取第一个 teacher 角色的 institution）
+      const teacherMem = ctx.memberships.find(
+        (m) => m.institution_role === "teacher",
+      );
+      const teacherName = teacherMem
+        ? `${teacherMem.institution_name}教师`
+        : "老师";
+
+      setDashboard({ teacherName, classes: classEntries });
     } catch {
       setError("加载教师面板失败，请检查网络后重试。");
     } finally {

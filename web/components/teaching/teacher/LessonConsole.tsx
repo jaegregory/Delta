@@ -4,29 +4,24 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
-  Clock,
-  Users,
   Loader2,
   GraduationCap,
 } from "lucide-react";
 import type {
   Article,
   LessonStatusResponse,
-  StudentLessonStatus,
   ArticleSegment,
   RecitationResult,
   SuggestionStrategy,
 } from "@/lib/teaching-types";
 import { RECITATION_RESULT_LABEL, SEGMENT_TYPE_LABEL } from "@/lib/teaching-types";
 import {
-  mockGetArticle,
-  mockGetLessonStatus,
-  mockGetEvidences,
-  mockCreateEvidence,
-  mockGetSuggestions,
-  mockEndLesson,
-  mockGetLesson,
-} from "@/lib/teaching-mock";
+  fetchArticleDetail,
+  fetchLesson,
+  fetchLessonStatus,
+  createEvidence,
+  endLesson,
+} from "@/lib/teacher-teaching-api";
 import { StudentStatusGrid } from "./StudentStatusGrid";
 import { RecitationCheckPanel } from "./RecitationCheckPanel";
 
@@ -52,14 +47,21 @@ export function LessonConsole({ lessonId }: Props) {
   // ── 加载数据 ──
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [articleData, statusData] = await Promise.all([
-      mockGetArticle(),
-      mockGetLessonStatus(),
-    ]);
-    setArticle(articleData);
-    setLessonStatus(statusData);
-    setLoading(false);
-  }, []);
+    try {
+      // 先获取课堂信息以得到 article_id
+      const lesson = await fetchLesson(lessonId);
+      const [articleData, statusData] = await Promise.all([
+        fetchArticleDetail(lesson.article_id),
+        fetchLessonStatus(lessonId),
+      ]);
+      setArticle(articleData);
+      setLessonStatus(statusData);
+    } catch {
+      // 错误在 render 层处理
+    } finally {
+      setLoading(false);
+    }
+  }, [lessonId]);
 
   useEffect(() => {
     loadData();
@@ -79,26 +81,34 @@ export function LessonConsole({ lessonId }: Props) {
     async (result: RecitationResult, note?: string) => {
       if (!selectedStudentId || !selectedSegmentId) return;
       setRecording(true);
-      await mockCreateEvidence({
-        student_user_id: selectedStudentId,
-        segment_id: selectedSegmentId,
-        result,
-        teacher_note: note ?? null,
-      });
-      // 刷新状态
-      const newStatus = await mockGetLessonStatus();
-      setLessonStatus(newStatus);
-      setRecording(false);
+      try {
+        await createEvidence(lessonId, {
+          student_user_id: selectedStudentId,
+          segment_id: selectedSegmentId,
+          result,
+          teacher_note: note ?? null,
+        });
+        const newStatus = await fetchLessonStatus(lessonId);
+        setLessonStatus(newStatus);
+      } catch {
+        // 静默失败，状态保持
+      } finally {
+        setRecording(false);
+      }
     },
-    [selectedStudentId, selectedSegmentId],
+    [lessonId, selectedStudentId, selectedSegmentId],
   );
 
   // ── 结束课堂 ──
   const handleEndLesson = useCallback(async () => {
     if (!window.confirm("确定要结束本节课吗？结束后将生成课后简报和复习任务。")) return;
     setEnding(true);
-    await mockEndLesson();
-    router.push(`/teacher/brief/${lessonId}`);
+    try {
+      await endLesson(lessonId);
+      router.push(`/teacher/brief/${lessonId}`);
+    } catch {
+      setEnding(false);
+    }
   }, [lessonId, router]);
 
   // ── 选中学生 ──
