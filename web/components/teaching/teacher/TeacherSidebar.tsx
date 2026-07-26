@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   BookOpen,
@@ -8,28 +9,69 @@ import {
   Play,
   PenLine,
 } from "lucide-react";
+import { fetchTeacherContext } from "@/lib/teacher-teaching-api";
 
-const NAV_ITEMS = [
-  {
-    label: "文章准备",
-    href: "/teacher/prepare",
-    icon: PenLine,
-  },
-  {
-    label: "本课控制台",
-    href: "/teacher/console/l001-0001-0001-0000",
-    icon: Play,
-  },
-  {
-    label: "课后简报",
-    href: "/teacher/brief/l001-0001-0001-0000",
-    icon: FileText,
-  },
-];
+const PREPARE_ITEM = {
+  label: "文章准备",
+  href: "/teacher/prepare",
+  icon: PenLine,
+};
 
 export function TeacherSidebar() {
   const router = useRouter();
   const pathname = usePathname();
+  const [classSummary, setClassSummary] = useState({
+    name: "教师课堂",
+    gradeLabel: "",
+    studentCount: 0,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTeacherContext()
+      .then((context) => {
+        const currentClass = context.classes[0];
+        if (!cancelled && currentClass) {
+          setClassSummary({
+            name: currentClass.name,
+            gradeLabel: currentClass.grade_label,
+            studentCount: currentClass.student_count,
+          });
+        }
+      })
+      .catch(() => {
+        // 页面主体会展示加载失败；侧栏保留通用标题即可。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const lessonId = useMemo(() => {
+    const match = pathname.match(/^\/teacher\/(?:console|brief)\/([^/]+)/);
+    return match?.[1] ?? null;
+  }, [pathname]);
+
+  const navItems = useMemo(
+    () => [
+      PREPARE_ITEM,
+      ...(lessonId
+        ? [
+            {
+              label: "本课控制台",
+              href: `/teacher/console/${lessonId}`,
+              icon: Play,
+            },
+            {
+              label: "课后简报",
+              href: `/teacher/brief/${lessonId}`,
+              icon: FileText,
+            },
+          ]
+        : []),
+    ],
+    [lessonId],
+  );
 
   return (
     <aside className="w-[220px] h-full flex flex-col border-r border-[var(--border)] bg-[var(--card)] shrink-0">
@@ -38,17 +80,17 @@ export function TeacherSidebar() {
         <div className="flex items-center gap-2">
           <BookOpen className="w-5 h-5 text-[var(--primary)]" />
           <span className="font-semibold text-sm text-[var(--foreground)]">
-            教师课堂
+            {classSummary.name}
           </span>
         </div>
         <p className="text-xs text-[var(--muted-foreground)] mt-1">
-          初二英语A班 · 王老师
+          {classSummary.gradeLabel || "教师课堂"} · 教师端
         </p>
       </div>
 
       {/* 导航 */}
       <nav className="flex-1 px-2 py-3 space-y-1 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const isActive = pathname.startsWith(
             item.href.replace(/\/[^/]+$/, ""),
           );
@@ -76,7 +118,7 @@ export function TeacherSidebar() {
       <div className="px-4 py-3 border-t border-[var(--border)]">
         <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
           <Users className="w-3.5 h-3.5" />
-          <span>6 名学生</span>
+          <span>{classSummary.studentCount} 名学生</span>
         </div>
       </div>
     </aside>
