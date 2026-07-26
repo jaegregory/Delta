@@ -5,10 +5,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from deeptutor.api.routers.auth import require_admin, require_auth
 from deeptutor.multi_user.context import get_current_user
+from deeptutor.teaching.article_assistant import (
+    ArticleAnalysisError,
+    NoModelConfiguredError,
+    analyze_article,
+)
 from deeptutor.teaching.models import InstitutionRole, RecitationResult
 from deeptutor.teaching.service import TeachingService
 
@@ -64,6 +71,13 @@ class UpdateArticleRequest(BaseModel):
     body: str | None = None
     source_note: str | None = None
     status: str | None = None  # draft | confirmed
+
+
+class ArticleAnalysisRequest(BaseModel):
+    """文章 AI 分析的可选教学上下文。正文从已保存文章读取。"""
+
+    grade_label: str | None = None
+    lesson_objectives: str | None = None
 
 
 class BatchSegmentsRequest(BaseModel):
@@ -441,6 +455,45 @@ async def get_article(
     try:
         article_data = svc.get_article(article_id, user.id)
         return article_data
+    except Exception as e:
+        raise _handle_error(e) from e
+
+
+@router.post("/articles/{article_id}/analysis")
+async def analyze_article_draft(
+    article_id: str,
+    body: ArticleAnalysisRequest,
+    svc: TeachingService = Depends(get_teaching_service),
+    _auth=Depends(require_auth),
+):
+    """为任课教师生成文章教学草稿；结果只返回给前端，不写入正式课堂记录。"""
+    user = get_current_user()
+    try:
+        article_data = svc.get_article(article_id, user.id)
+        if article_data["teacher_user_id"] != user.id:
+            raise PermissionError("FORBIDDEN")
+
+        result = await analyze_article(
+            body=article_data["body"],
+            grade_label=body.grade_label,
+            lesson_objectives=body.lesson_objectives,
+        )
+        return {
+            "article_id": article_id,
+            "status": article_data["status"],
+            **result.model_dump(mode="json"),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    except NoModelConfiguredError as e:
+        raise HTTPException(
+            503,
+            detail={"error": "AI_MODEL_NOT_CONFIGURED", "message": str(e)},
+        ) from e
+    except ArticleAnalysisError as e:
+        raise HTTPException(
+            502,
+            detail={"error": "AI_RESPONSE_INVALID", "message": str(e)},
+        ) from e
     except Exception as e:
         raise _handle_error(e) from e
 

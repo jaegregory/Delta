@@ -264,6 +264,60 @@ class TestProductionIntegration:
         assert response.status_code == 200, response.text
         assert response.json() == {"memberships": [], "classes": []}
 
+    def test_article_analysis_is_teacher_only_and_draft_only(
+        self, client_admin, client_teacher, monkeypatch
+    ):
+        ids = self._setup_full_chain(client_admin, client_teacher)
+        from deeptutor.api.routers import teaching as teaching_router
+        from deeptutor.teaching.article_assistant import (
+            ArticleAnalysisResult,
+            ParagraphInfo,
+        )
+
+        async def fake_analyze_article(**kwargs):
+            return ArticleAnalysisResult(
+                paragraphs=[ParagraphInfo(index=1, text=kwargs["body"])]
+            )
+
+        monkeypatch.setattr(teaching_router, "analyze_article", fake_analyze_article)
+        response = self._post(
+            client_teacher,
+            f"/articles/{ids['article_id']}/analysis",
+            {"grade_label": "八年级", "lesson_objectives": "掌握过去时"},
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["article_id"] == ids["article_id"]
+        assert data["global_pending_confirmation"] is True
+        assert all(not item["teacher_confirmed"] for item in data["paragraphs"])
+        assert "generated_at" in data
+
+        forbidden = self._post(
+            client_admin,
+            f"/articles/{ids['article_id']}/analysis",
+            {},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+
+    def test_article_analysis_maps_missing_model_to_503(
+        self, client_admin, client_teacher, monkeypatch
+    ):
+        ids = self._setup_full_chain(client_admin, client_teacher)
+        from deeptutor.api.routers import teaching as teaching_router
+        from deeptutor.teaching.article_assistant import NoModelConfiguredError
+
+        async def missing_model(**kwargs):
+            raise NoModelConfiguredError()
+
+        monkeypatch.setattr(teaching_router, "analyze_article", missing_model)
+        response = self._post(
+            client_teacher,
+            f"/articles/{ids['article_id']}/analysis",
+            {},
+        )
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"]["error"] == "AI_MODEL_NOT_CONFIGURED"
+
     # ══════════════════════════════════════════════════════════════════════
     # Membership
     # ══════════════════════════════════════════════════════════════════════
