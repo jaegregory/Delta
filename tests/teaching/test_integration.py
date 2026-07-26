@@ -537,3 +537,274 @@ class TestAdminRoleMapping:
         assert resp.status_code == 200
         classes = resp.json()["items"]
         assert any(c["name"] == "初二英语A班" for c in classes), "教师应能看到自己的班级"
+
+
+# ============================================================================
+# P0: 老师独用试用闭环验收（场景 1–8）
+# 全部使用真实生产路由和服务，不 mock 分析函数
+# ============================================================================
+
+
+class TestTeacherSoloClosedLoop:
+    """P0 老师独用试用闭环：创建班级 → 课文 → 分析(含失败手动确认) → 课堂 → 抽背 → 简报。"""
+
+    # ── 场景 1: 老师能加载班级 ──
+
+    def test_teacher_loads_classes_via_context(self, teaching_app, setup):
+        """GET /me/context 返回教师任教的班级，含 student_count。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+
+        resp = t.get("/api/v1/teaching/me/context")
+        assert resp.status_code == 200
+        ctx = resp.json()
+        assert len(ctx["classes"]) >= 1
+        cls_a = next(c for c in ctx["classes"] if c["id"] == setup["class_a"]["id"])
+        assert cls_a["name"] == "初二英语A班"
+        assert cls_a["my_role"] == "teacher"
+        assert cls_a["student_count"] >= 2
+
+    # ── 场景 2: 创建课文并调用分析端点（真实路径，不 mock） ──
+
+    def test_article_analysis_endpoint_real_path(self, teaching_app, setup):
+        """POST /articles/{id}/analysis 真实调用。
+        由于测试环境未配置 LLM 模型，应返回 503 但路由/认证/文章状态检查应正常。
+        """
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        article_id = setup["article"]["id"]
+
+        resp = t.post(
+            f"/api/v1/teaching/articles/{article_id}/analysis",
+            json={"grade_label": "八年级", "lesson_objectives": "掌握一般过去时"},
+        )
+        # 无 LLM 模型 → 503 (AI_MODEL_NOT_CONFIGURED)
+        # 或模型已配置但 API key 无效 → 502 (AI_RESPONSE_INVALID)
+        # 两种均证明路由、认证、文章状态检查正常工作
+        assert resp.status_code in (502, 503), (
+            f"预期 502/503, 实际 {resp.status_code}: {resp.text}"
+        )
+        body = resp.json()
+        assert body["detail"]["error"] in ("AI_MODEL_NOT_CONFIGURED", "AI_RESPONSE_INVALID")
+
+    def test_analysis_requires_teacher_of_article(self, teaching_app, setup):
+        """非任课教师调用分析端点应返回 403。"""
+        other = _client(teaching_app, U_TEACHER_B, "张老师", "user")
+        resp = other.post(
+            f"/api/v1/teaching/articles/{setup['article']['id']}/analysis",
+            json={},
+        )
+        assert resp.status_code == 403, f"非任课教师应被拒绝: {resp.status_code}"
+
+    def test_analysis_on_nonexistent_article_404(self, teaching_app):
+        """对不存在的文章调用分析返回 404。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        resp = t.post(
+            "/api/v1/teaching/articles/nonexistent-id/analysis",
+            json={},
+        )
+        assert resp.status_code == 404
+
+    # ── 场景 3: AI 分析失败时可以手动确认 ──
+
+    def test_manual_confirmation_after_ai_failure(self, teaching_app, setup):
+        """AI 分析返回 503 后，教师手动添加 segments 并确认文章 → 启动课堂。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        article_id = setup["article"]["id"]
+
+        # Step 1: 尝试 AI 分析（预期失败）
+        resp = t.post(
+            f"/api/v1/teaching/articles/{article_id}/analysis",
+            json={"grade_label": "八年级"},
+        )
+        assert resp.status_code in (502, 503), f"AI 分析应返回 502/503: {resp.status_code}"
+
+        # Step 2: 手动添加 segments（模拟教师手动编写教学重点）
+        resp = t.put(
+            f"/api/v1/teaching/articles/{article_id}/segments",
+            json={"segments": [
+                {"segment_type": "key_sentence", "content": "I had a very good seat.", "sort_order": 1, "teacher_confirmed": True},
+                {"segment_type": "vocabulary", "content": "theatre", "sort_order": 2, "teacher_confirmed": True},
+                {"segment_type": "key_sentence", "content": "They were talking loudly.", "sort_order": 3, "teacher_confirmed": True},
+            ]},
+        )
+        assert resp.status_code == 200, f"手动添加 segments 失败: {resp.text}"
+        segs = resp.json()["segments"]
+        assert len(segs) == 3
+        assert all(s["teacher_confirmed"] for s in segs)
+
+        # Step 3: 确认文章
+        resp = t.put(
+            f"/api/v1/teaching/articles/{article_id}",
+            json={"status": "confirmed"},
+        )
+        assert resp.status_code == 200, f"确认文章失败: {resp.text}"
+        assert resp.json()["status"] == "confirmed"
+
+        # Step 4: 启动课堂
+        resp = t.post(
+            f"/api/v1/teaching/articles/{article_id}/lessons",
+            json={"lesson_date": "2026-07-26"},
+        )
+        # 可能已有进行中课堂（seed 中的 lesson）
+        assert resp.status_code in (201, 409), f"启动课堂: {resp.status_code}"
+
+    # ── 场景 4 & 5 & 6: 课堂 → 四类抽背 → 结束 → 简报 ──
+
+    def test_full_lesson_with_four_result_types(self, teaching_app, setup):
+        """教师完整操作：课堂中记录 fluent/hesitant/omitted/retry_required → 结束 → 简报。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        lesson_id = setup["lesson"]["id"]
+        seg_ids = [s["id"] for s in setup["segments"]]
+
+        # 记录四种抽背结果（不同学生 + 不同片段）
+        results = [
+            (U_STUDENT_1, seg_ids[0], "fluent", None),
+            (U_STUDENT_1, seg_ids[1], "hesitant", "停顿2秒后完成"),
+            (U_STUDENT_2, seg_ids[0], "omitted", None),
+            (U_STUDENT_2, seg_ids[1], "retry_required", "完全无法背诵"),
+        ]
+        for stu, seg, result, note in results:
+            resp = t.post(
+                f"/api/v1/teaching/lessons/{lesson_id}/evidences",
+                json={"student_user_id": stu, "segment_id": seg, "result": result, "teacher_note": note},
+            )
+            assert resp.status_code in (200, 201), f"记录 {result} 失败: {resp.text}"
+            assert resp.json()["result"] == result
+
+        # 验证证据已存储（场景 7: 数据持久化）
+        resp = t.get(f"/api/v1/teaching/lessons/{lesson_id}/evidences")
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 4, f"应有 4 条证据，实际 {resp.json()['total']}"
+
+        # 结束课堂
+        resp = t.put(
+            f"/api/v1/teaching/lessons/{lesson_id}",
+            json={"status": "completed"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "completed"
+
+        # 查看课后简报
+        resp = t.get(f"/api/v1/teaching/lessons/{lesson_id}/brief")
+        assert resp.status_code == 200
+        brief = resp.json()
+        assert brief["total_evidences"] == 4
+        assert "result_distribution" in brief
+        # 验证四类结果分布
+        dist = brief["result_distribution"]
+        assert dist.get("fluent", 0) >= 1
+        assert dist.get("hesitant", 0) >= 1
+        assert dist.get("omitted", 0) >= 1
+        assert dist.get("retry_required", 0) >= 1
+
+    # ── 场景 7: 数据写入后刷新仍然存在 ──
+
+    def test_data_persists_across_requests(self, teaching_app, setup):
+        """创建数据后，通过独立请求重新读取，验证持久化。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+
+        # 写入：创建一条证据
+        lesson_id = setup["lesson"]["id"]
+        seg_id = setup["segments"][0]["id"]
+        resp = t.post(
+            f"/api/v1/teaching/lessons/{lesson_id}/evidences",
+            json={"student_user_id": U_STUDENT_1, "segment_id": seg_id, "result": "fluent"},
+        )
+        assert resp.status_code in (200, 201)
+        evidence_id = resp.json()["id"]
+
+        # 刷新：用新 client 重新读取（模拟页面刷新）
+        t2 = _client(teaching_app, U_TEACHER, "王老师", "user")
+        resp = t2.get(f"/api/v1/teaching/lessons/{lesson_id}/evidences")
+        assert resp.status_code == 200
+        stored_ids = {e["id"] for e in resp.json()["items"]}
+        assert evidence_id in stored_ids, "刷新后证据应仍然存在"
+
+        # 班级数据也持久化
+        resp = t2.get(f"/api/v1/teaching/institutions/{setup['inst_a']['id']}/classes")
+        assert resp.status_code == 200
+        class_ids = {c["id"] for c in resp.json()["items"]}
+        assert setup["class_a"]["id"] in class_ids
+
+    # ── 场景 8: 不能泄露其他班级或学生的数据 ──
+
+    def test_teacher_cannot_access_other_institution(self, teaching_app, setup):
+        """教师 B 不能访问教师 A 所在机构的数据。"""
+        tb = _client(teaching_app, U_TEACHER_B, "张老师", "user")
+
+        # 不能查看机构 A 的班级
+        resp = tb.get(f"/api/v1/teaching/institutions/{setup['inst_a']['id']}/classes")
+        assert resp.status_code == 403, f"跨机构查看班级应 403: {resp.status_code}"
+
+        # 不能查看机构 A 的课堂证据
+        resp = tb.get(f"/api/v1/teaching/lessons/{setup['lesson']['id']}/evidences")
+        assert resp.status_code == 403, f"跨机构查看证据应 403: {resp.status_code}"
+
+    def test_student_cannot_see_other_student_evidence(self, teaching_app, setup):
+        """学生 A 不能查看学生 B 的抽背证据。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        lesson_id = setup["lesson"]["id"]
+        seg_id = setup["segments"][0]["id"]
+
+        # 教师为两个学生各记录一条
+        t.post(f"/api/v1/teaching/lessons/{lesson_id}/evidences",
+               json={"student_user_id": U_STUDENT_1, "segment_id": seg_id, "result": "fluent"})
+        t.post(f"/api/v1/teaching/lessons/{lesson_id}/evidences",
+               json={"student_user_id": U_STUDENT_2, "segment_id": seg_id, "result": "hesitant"})
+
+        # 学生 A 只能看到自己的
+        s1 = _client(teaching_app, U_STUDENT_1, "张三", "user")
+        resp = s1.get(f"/api/v1/teaching/lessons/{lesson_id}/evidences")
+        assert resp.status_code == 200
+        for item in resp.json()["items"]:
+            assert item["student_user_id"] == U_STUDENT_1, f"泄露了其他学生数据: {item['student_user_id']}"
+
+    # ── 老师准备（prepare）流程：创建文章 → 手动确认 → 可用 ──
+
+    def test_teacher_prepare_workflow(self, teaching_app, setup):
+        """模拟 /teacher/prepare 页面流程：创建新文章 → 尝试分析(503) → 手动编辑 segments → 确认。"""
+        t = _client(teaching_app, U_TEACHER, "王老师", "user")
+        class_id = setup["class_a"]["id"]
+
+        # 1) 创建新文章（draft）
+        resp = t.post(
+            f"/api/v1/teaching/classes/{class_id}/articles",
+            json={
+                "title": "Lesson 2: Breakfast or Lunch?",
+                "body": "It was Sunday. I never get up early on Sundays.",
+                "source_note": "新概念英语第二册第2课",
+                "lesson_date": "2026-07-27",
+            },
+        )
+        assert resp.status_code == 201, f"创建文章失败: {resp.text}"
+        article2 = resp.json()
+        assert article2["status"] == "draft"
+
+        # 2) 尝试 AI 分析（预期 503，无模型配置）
+        resp = t.post(
+            f"/api/v1/teaching/articles/{article2['id']}/analysis",
+            json={"grade_label": "八年级"},
+        )
+        assert resp.status_code in (502, 503)
+
+        # 3) 教师手动编写 segments（AI 失败后的降级路径）
+        resp = t.put(
+            f"/api/v1/teaching/articles/{article2['id']}/segments",
+            json={"segments": [
+                {"segment_type": "paragraph", "content": "It was Sunday.", "sort_order": 1, "teacher_confirmed": True},
+                {"segment_type": "key_sentence", "content": "I never get up early on Sundays.", "sort_order": 2, "teacher_confirmed": True},
+            ]},
+        )
+        assert resp.status_code == 200, f"手动 segments 失败: {resp.text}"
+
+        # 4) 确认文章
+        resp = t.put(
+            f"/api/v1/teaching/articles/{article2['id']}",
+            json={"status": "confirmed"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "confirmed"
+
+        # 5) 文章现在可以用于课堂
+        resp = t.get(f"/api/v1/teaching/articles/{article2['id']}")
+        assert resp.status_code == 200
+        assert len(resp.json().get("segments", [])) == 2
