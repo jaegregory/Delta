@@ -21,6 +21,7 @@ from pathlib import Path
 import threading
 from typing import TypeVar
 
+from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
 
 from .models import (
@@ -44,8 +45,9 @@ class TeachingStore:
 
     def __init__(self, root: Path | None = None) -> None:
         if root is None:
-            from deeptutor.multi_user.paths import get_current_path_service
-            root = get_current_path_service().get_workspace_dir() / "teaching"
+            # 机构教学数据是教师和学生共同读取的共享数据，不能随当前用户
+            # 切换到个人 workspace；个人学习路径仍由各自的 PathService 隔离。
+            root = get_admin_path_service().get_workspace_dir() / "teaching"
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
 
