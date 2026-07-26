@@ -31,6 +31,46 @@ export interface ArticleAnalysisDraft {
   generated_at: string;
 }
 
+/**
+ * AI 暂时不可用时生成“原文待确认草稿”。
+ *
+ * 这是试用版的可恢复兜底：不声称生成了词汇或语法分析，只把老师提交的
+ * 原文按段落保留下来，仍然要求老师确认后才能写入课堂并开始授课。
+ */
+export function buildManualArticleDraft(
+  articleId: string,
+  body: string,
+  generatedAt = new Date().toISOString(),
+): ArticleAnalysisDraft {
+  const paragraphs = body
+    .split(/\n\s*\n|\n/)
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .map((text, index) => ({
+      index,
+      text,
+      teacher_confirmed: false,
+    }));
+
+  return {
+    article_id: articleId,
+    status: "draft",
+    paragraphs,
+    key_sentences: [],
+    vocabulary: [],
+    grammar_notes: [],
+    lesson_brief_draft: {
+      summary: "AI 暂不可用，已保留老师提交的原文。",
+      key_vocabulary_review: [],
+      key_sentences_review: [],
+      parent_draft: "本节课将围绕老师提供的原文进行学习。",
+      teacher_confirmed: false,
+    },
+    global_pending_confirmation: true,
+    generated_at: generatedAt,
+  };
+}
+
 // ── 用户教学上下文 ──
 
 export interface TeacherClassEntry {
@@ -102,11 +142,19 @@ export async function analyzeArticle(
   articleId: string,
   input: { grade_label?: string; lesson_objectives?: string },
 ): Promise<ArticleAnalysisDraft> {
-  const res = await apiFetch(`${BASE}/articles/${articleId}/analysis`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
+  let res: Response;
+  try {
+    res = await apiFetch(`${BASE}/articles/${articleId}/analysis`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
   if (!res.ok) {
     const payload = await res.json().catch(() => null);
     throw new Error(payload?.detail?.message ?? `文章分析失败 (${res.status})`);

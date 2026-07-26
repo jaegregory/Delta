@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, FileText, Loader2, Sparkles } from "lucide-react";
 import {
   analyzeArticle,
+  buildManualArticleDraft,
   confirmArticle,
   confirmArticleSegments,
   createArticle,
@@ -53,12 +54,21 @@ export default function TeacherPreparePage() {
         source_note: sourceNote.trim(),
         lesson_date: lessonDate,
       });
-      const result = await analyzeArticle(article.id, {
-        grade_label: selectedClass?.grade_label,
-        lesson_objectives: objectives.trim() || undefined,
-      });
       setArticleId(article.id);
-      setDraft(result);
+      try {
+        const result = await analyzeArticle(article.id, {
+          grade_label: selectedClass?.grade_label,
+          lesson_objectives: objectives.trim() || undefined,
+        });
+        setDraft(result);
+      } catch (cause) {
+        setDraft(buildManualArticleDraft(article.id, article.body));
+        setError(
+          `AI 暂时不可用，已保留原文作为待确认草稿。你仍可检查原文后开始课堂。${
+            cause instanceof Error && cause.name !== "AbortError" ? `（${cause.message}）` : ""
+          }`,
+        );
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "文章分析失败");
     } finally {

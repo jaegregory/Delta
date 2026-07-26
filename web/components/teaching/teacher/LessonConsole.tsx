@@ -43,6 +43,7 @@ export function LessonConsole({ lessonId }: Props) {
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
   const [activeStrategy, setActiveStrategy] = useState<SuggestionStrategy>("unchecked_first");
   const [recording, setRecording] = useState(false);
+  const [recordError, setRecordError] = useState<string | null>(null);
 
   // ── 加载数据 ──
   const loadData = useCallback(async () => {
@@ -81,6 +82,7 @@ export function LessonConsole({ lessonId }: Props) {
     async (result: RecitationResult, note?: string) => {
       if (!selectedStudentId || !selectedSegmentId) return;
       setRecording(true);
+      setRecordError(null);
       try {
         await createEvidence(lessonId, {
           student_user_id: selectedStudentId,
@@ -90,8 +92,8 @@ export function LessonConsole({ lessonId }: Props) {
         });
         const newStatus = await fetchLessonStatus(lessonId);
         setLessonStatus(newStatus);
-      } catch {
-        // 静默失败，状态保持
+      } catch (error) {
+        setRecordError(error instanceof Error ? error.message : "记录抽背结果失败，请重试");
       } finally {
         setRecording(false);
       }
@@ -171,6 +173,11 @@ export function LessonConsole({ lessonId }: Props) {
               {ending ? "正在结束…" : "结束课堂"}
             </button>
           </div>
+          {recordError ? (
+            <p role="alert" className="mt-2 text-xs text-[var(--destructive)]">
+              {recordError}
+            </p>
+          ) : null}
         </div>
       </header>
 
