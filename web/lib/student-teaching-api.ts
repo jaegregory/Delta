@@ -34,6 +34,11 @@ export interface StudentContext {
   classes: StudentClassEntry[];
 }
 
+/** 兼容早期页面和测试的类型名称，结构与 StudentContext 完全一致。 */
+export type StudentTeachingContext = StudentContext;
+export type StudentContextClass = StudentClassEntry;
+export type StudentContextMembership = StudentMembershipEntry;
+
 // ── API 函数 ──
 
 /** GET /teaching/me/context — 获取当前学生可见的机构与班级摘要 */
