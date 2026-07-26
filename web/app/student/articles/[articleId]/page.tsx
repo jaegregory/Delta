@@ -1,12 +1,10 @@
 "use client";
 
-import { use } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, BookOpen, Hash } from "lucide-react";
-import {
-  mockConfirmedArticle,
-  mockSegments,
-} from "@/lib/teaching-mock-data";
+import { fetchStudentArticle } from "@/lib/student-teaching-api";
+import type { Article } from "@/lib/teaching-types";
 import SegmentCard from "@/components/teaching/student/SegmentCard";
 
 export default function ArticleDetailPage({
@@ -15,9 +13,32 @@ export default function ArticleDetailPage({
   params: Promise<{ articleId: string }>;
 }) {
   const { articleId } = use(params);
-  const article = mockConfirmedArticle;
+  const [article, setArticle] = useState<Article | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  if (article.id !== articleId) {
+  useEffect(() => {
+    let cancelled = false;
+    fetchStudentArticle(articleId)
+      .then((data) => {
+        if (!cancelled) setArticle(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [articleId]);
+
+  if (loading) {
+    return <p className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-[var(--muted-foreground)]">正在加载文章…</p>;
+  }
+
+  if (error || !article || article.id !== articleId) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12 text-center">
         <p className="text-sm text-[var(--muted-foreground)]">
@@ -34,8 +55,9 @@ export default function ArticleDetailPage({
     );
   }
 
-  const paragraphs = mockSegments.filter((s) => s.segment_type === "paragraph");
-  const keyItems = mockSegments.filter(
+  const segments = article.segments ?? [];
+  const paragraphs = segments.filter((s) => s.segment_type === "paragraph");
+  const keyItems = segments.filter(
     (s) => s.segment_type !== "paragraph",
   );
 

@@ -1,18 +1,21 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { BookOpen, ClipboardCheck, ArrowRight } from "lucide-react";
 import type { ReviewStatus } from "@/lib/teaching-types";
 import { REVIEW_STATUS_LABEL } from "@/lib/teaching-types";
 import {
-  mockArticleSummaries,
-  mockReviewItems,
-  mockSegments,
   filterReviewsByStatus,
   countReviewsByStatus,
-  submitReviewComplete,
 } from "@/lib/teaching-mock-data";
+import {
+  completeStudentReview,
+  fetchStudentArticles,
+  fetchStudentContext,
+  fetchStudentReviews,
+} from "@/lib/student-teaching-api";
+import type { ArticleSummary, ReviewItemDetail } from "@/lib/teaching-types";
 import ArticleCard from "./ArticleCard";
 import ReviewCard from "./ReviewCard";
 
@@ -26,21 +29,67 @@ const FILTER_TABS: { key: FilterStatus; label: string }[] = [
 ];
 
 export default function StudentHome() {
-  const [reviewItems, setReviewItems] = useState(mockReviewItems);
+  const [reviewItems, setReviewItems] = useState<ReviewItemDetail[]>([]);
+  const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadData() {
+      setLoading(true);
+      setError(null);
+      try {
+        const [context, reviews] = await Promise.all([
+          fetchStudentContext(),
+          fetchStudentReviews(),
+        ]);
+        const firstClass = context.classes[0];
+        const classArticles = firstClass
+          ? await fetchStudentArticles(firstClass.id)
+          : [];
+        if (!cancelled) {
+          setReviewItems(reviews);
+          setArticles(classArticles);
+        }
+      } catch {
+        if (!cancelled) setError("加载学习数据失败，请刷新重试。");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    loadData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const counts = countReviewsByStatus(reviewItems);
   const filteredReviews = filterReviewsByStatus(reviewItems, statusFilter);
 
-  const handleSubmit = useCallback((reviewId: string) => {
+  const handleSubmit = useCallback(async (reviewId: string) => {
     setSubmittingId(reviewId);
-    // 模拟 300ms 延迟后标记完成
-    setTimeout(() => {
-      setReviewItems((prev) => submitReviewComplete(prev, reviewId));
+    try {
+      const completed = await completeStudentReview(reviewId);
+      setReviewItems((prev) =>
+        prev.map((item) => (item.id === reviewId ? { ...item, ...completed } : item)),
+      );
+    } catch {
+      setError("提交复习结果失败，请重试。");
+    } finally {
       setSubmittingId(null);
-    }, 300);
+    }
   }, []);
+
+  if (loading) {
+    return <p className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-[var(--muted-foreground)]">正在加载学习内容…</p>;
+  }
+
+  if (error && articles.length === 0 && reviewItems.length === 0) {
+    return <p className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-[var(--muted-foreground)]">{error}</p>;
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-8 px-4 py-6">
@@ -53,18 +102,17 @@ export default function StudentHome() {
           </h2>
         </div>
 
-        {mockArticleSummaries.length === 0 ? (
+        {articles.length === 0 ? (
           <p className="rounded-lg border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--muted-foreground)]">
             暂无已确认的文章，请等待老师准备课程内容。
           </p>
         ) : (
           <div className="space-y-3">
-            {mockArticleSummaries.map((article) => (
-              <ArticleCard
-                key={article.id}
-                article={article}
-                segmentCount={mockSegments.length}
-              />
+          {articles.map((article) => (
+            <ArticleCard
+              key={article.id}
+              article={article}
+            />
             ))}
           </div>
         )}
@@ -140,10 +188,10 @@ export default function StudentHome() {
         )}
 
         {/* 跳转文章详情 */}
-        {mockArticleSummaries.length > 0 && (
+        {articles.length > 0 && (
           <div className="mt-4 text-center">
             <Link
-              href={`/student/articles/${mockArticleSummaries[0].id}`}
+              href={`/student/articles/${articles[0].id}`}
               className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400"
             >
               查看完整文章与记忆提示
