@@ -19,6 +19,18 @@ import type {
 
 const BASE = "/api/v1/teaching";
 
+export interface ArticleAnalysisDraft {
+  paragraphs: Array<{ index: number; text: string; teacher_confirmed: boolean }>;
+  key_sentences: Array<{ index: number; text: string; paragraph_ref: number; reason: string; teacher_confirmed: boolean }>;
+  vocabulary: Array<{ index: number; word_or_phrase: string; part_of_speech: string; definition_hint: string; paragraph_ref: number; teacher_confirmed: boolean }>;
+  grammar_notes: Array<{ index: number; title: string; explanation: string; example_sentence: string; paragraph_ref: number; teacher_confirmed: boolean }>;
+  lesson_brief_draft: { summary: string; key_vocabulary_review: string[]; key_sentences_review: string[]; parent_draft: string; teacher_confirmed: boolean } | null;
+  global_pending_confirmation: true;
+  article_id: string;
+  status: "draft" | "confirmed";
+  generated_at: string;
+}
+
 // ── 用户教学上下文 ──
 
 export interface TeacherClassEntry {
@@ -69,6 +81,72 @@ export async function fetchArticlesForClass(
   if (!res.ok) throw new Error(`获取文章列表失败 (${res.status})`);
   const data: PaginatedResponse<ArticleSummary> = await res.json();
   return data.items;
+}
+
+/** POST /api/v1/teaching/classes/{classId}/articles */
+export async function createArticle(
+  classId: string,
+  input: { title: string; body: string; source_note?: string; lesson_date?: string },
+): Promise<Article> {
+  const res = await apiFetch(`${BASE}/classes/${classId}/articles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`创建文章失败 (${res.status})`);
+  return res.json();
+}
+
+/** POST /api/v1/teaching/articles/{articleId}/analysis */
+export async function analyzeArticle(
+  articleId: string,
+  input: { grade_label?: string; lesson_objectives?: string },
+): Promise<ArticleAnalysisDraft> {
+  const res = await apiFetch(`${BASE}/articles/${articleId}/analysis`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(payload?.detail?.message ?? `文章分析失败 (${res.status})`);
+  }
+  return res.json();
+}
+
+/** PUT /api/v1/teaching/articles/{articleId}/segments */
+export async function confirmArticleSegments(
+  articleId: string,
+  segments: Array<Record<string, unknown>>,
+): Promise<void> {
+  const res = await apiFetch(`${BASE}/articles/${articleId}/segments`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ segments }),
+  });
+  if (!res.ok) throw new Error(`保存文章片段失败 (${res.status})`);
+}
+
+/** PUT /api/v1/teaching/articles/{articleId} */
+export async function confirmArticle(articleId: string): Promise<Article> {
+  const res = await apiFetch(`${BASE}/articles/${articleId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "confirmed" }),
+  });
+  if (!res.ok) throw new Error(`确认文章失败 (${res.status})`);
+  return res.json();
+}
+
+/** POST /api/v1/teaching/articles/{articleId}/lessons */
+export async function startLesson(articleId: string, lessonDate: string): Promise<Lesson> {
+  const res = await apiFetch(`${BASE}/articles/${articleId}/lessons`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lesson_date: lessonDate }),
+  });
+  if (!res.ok) throw new Error(`启动课堂失败 (${res.status})`);
+  return res.json();
 }
 
 /** GET /api/v1/teaching/articles/{articleId} */

@@ -6,9 +6,15 @@ import {
   Users,
   FileText,
   Play,
+  PenLine,
 } from "lucide-react";
 
 const NAV_ITEMS = [
+  {
+    label: "文章准备",
+    href: "/teacher/prepare",
+    icon: PenLine,
+  },
   {
     label: "本课控制台",
     href: "/teacher/console/l001-0001-0001-0000",
