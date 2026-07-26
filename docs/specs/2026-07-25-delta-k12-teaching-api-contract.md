@@ -1625,6 +1625,7 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 | POST | `/api/v1/teaching/classes/{class_id}/articles` | teacher |
 | GET | `/api/v1/teaching/classes/{class_id}/articles` | teacher, student |
 | GET | `/api/v1/teaching/articles/{article_id}` | teacher, student |
+| POST | `/api/v1/teaching/articles/{article_id}/analysis` | teacher（任课老师） |
 | PUT | `/api/v1/teaching/articles/{article_id}` | teacher |
 | PUT | `/api/v1/teaching/articles/{article_id}/segments` | teacher |
 | POST | `/api/v1/teaching/articles/{article_id}/lessons` | teacher |
@@ -1642,7 +1643,7 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 | GET | `/api/v1/teaching/lessons/{lesson_id}/suggestions` | teacher |
 | GET | `/api/v1/teaching/me/context` | teacher, student, institution_admin |
 
-共 32 个端点（新增：bootstrap 机构创建 + 3 个成员管理端点 + 班级 /me 端点 + 用户教学上下文端点；原 25 个）。
+共 33 个端点（新增：bootstrap 机构创建 + 3 个成员管理端点 + 班级 /me 端点 + 用户教学上下文端点 + 文章 AI 草稿端点；原 25 个）。
 
 ---
 
@@ -1683,6 +1684,13 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 - `institution_admin` 返回本机构全部班级，但仅含 `student_count`，不返回学生姓名、ID、文章正文、抽背记录或备注。
 - 无成员关系时返回 200 和空数组（`{"memberships": [], "classes": []}`）。
 
+## 7.11 文章 AI 教学草稿
+
+### POST `/api/v1/teaching/articles/{article_id}/analysis`
+
+任课老师提交年级和课堂目标，后端从文章记录读取正文，调用 `ArticleAssistant` 返回待确认草稿。
+结果不写入正式片段；老师确认后由前端调用片段更新和文章确认接口。未配置模型返回 503，模型返回非法内容返回 502。
+
 ---
 
 ## 8. 修订记录
@@ -1692,3 +1700,4 @@ GET /api/v1/teaching/lessons/l001-0001-0001-0000/brief
 | 2026-07-25 | 初版：7 实体、25 端点、4 角色权限 |
 | 2026-07-25 | 修订 1：路径升级到 `/api/v1/teaching`；新增 InstitutionMembership 实体与机构角色模型；修复班级详情学生隐私泄漏（新增 `/classes/{id}/me`）；修复班级创建越权（teacher_user_id 由 auth 确定）；新增 bootstrap 机构创建 API；新增机构成员管理 API；权限矩阵改为 4 角色 × platform_admin 隔离；新增 5 个错误码；端点总数 25 → 31 |
 | 2026-07-26 | 修订 2：新增 `GET /me/context` 用户教学上下文接口；teacher/student/institution_admin 均可用；端点总数 31 → 32 |
+| 2026-07-26 | 修订 3：新增文章 AI 教学草稿端点；仅任课老师可用，结果需老师确认后写入；端点总数 32 → 33 |
